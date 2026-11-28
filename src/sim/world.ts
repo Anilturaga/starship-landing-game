@@ -24,6 +24,10 @@ const C = () => RAPIER.ColliderDesc;
 const ZERO = { x: 0, y: 0, z: 0 }, IDENT = { x: 0, y: 0, z: 0, w: 1 };
 const qInv = new Quaternion(), wv = new Vector3(), axis = new Vector3();
 
+/** Floodlight poles round the apron and lightning masts toward the tank farm: [x, z, height]. Hitting one is hitting the ground. */
+export const PAD_LIGHTS: [number, number, number][] = [[-36, 36, 22], [-36, -36, 22], [54, 36, 22], [54, -36, 22]];
+export const PAD_MASTS: [number, number, number][] = [[-34, -72, 92], [62, -70, 92]];
+
 /** Top of the chopsticks' rails, where the pins rest. */
 export const ARM_TOP = ARM_Y + 0.3;
 
@@ -70,6 +74,7 @@ export class SiteWorld {
     fixed(C().cuboid(1.5, 2, 7).setTranslation(tx + 2.5, 114.5, -tw / 2 - 7.5), 'qd-arm');
     fixed(C().cylinder(MOUNT.top / 2, MOUNT.radius).setTranslation(CATCH.x, MOUNT.top / 2, CATCH.z), 'mount');
     fixed(C().cuboid(40000, 50, 40000).setTranslation(0, -50, 0), 'surface');
+    for (const [x, z, h] of [...PAD_LIGHTS, ...PAD_MASTS]) fixed(C().cuboid(1.8, h / 2 + 1, 1.8).setTranslation(x, h / 2 + 1, z), 'surface');
     for (const side of [-1, 1]) this.armCol.push(fixed(armShape(side), 'arm'));
     this.placeArms();
 

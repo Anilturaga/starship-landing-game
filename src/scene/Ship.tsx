@@ -8,7 +8,8 @@ import {
 import { HALF, PIN_HALF, PIN_OFFSET, PIN_REACH, RADIUS as R } from '../sim/constants';
 import { airDensity, FLAPS } from '../sim/physics';
 import { useGame } from '../state/store';
-import { glowTexture, steelRoughness, tileTexture } from './textures';
+import { LIGHT_AT } from './Effects';
+import { glowTexture, sootTexture, tileTexture } from './textures';
 
 const D2R = Math.PI / 180;
 
@@ -30,9 +31,12 @@ void main(){
   #include <logdepthbuf_fragment>
   float v = 1. - vUv.y; float core = pow(1.-v, 1.5);
   float dia = .7 + .3*sin(v*42. - t*24.);                       // shock diamonds
-  vec3 c = mix(vec3(1.,.45,.14), vec3(.8,.86,1.), pow(1.-v, 6.));  // blue-white core, orange tail
-  float a = core * pow(vF, 1.3) * k * mix(1., dia, pow(1.-v, 2.));
-  gl_FragColor = vec4(c*a*1.7, a);
+  float churn = .82 + .18*sin(v*17. - t*31. + vUv.x*25.) * sin(v*6. + t*13.);  // turbulent, flickering
+  // methalox: white-hot at the nozzle, pink to violet along the plume
+  vec3 c = mix(vec3(.62,.32,.95), vec3(1.,.5,.86), pow(1.-v, 2.5));
+  c = mix(c, vec3(1.,.93,1.), pow(1.-v, 9.));
+  float a = core * pow(vF, 1.2) * k * churn * mix(1., dia, pow(1.-v, 2.));
+  gl_FragColor = vec4(c*a*1.8, a);
 }`;
 
 interface ShipParts {
@@ -69,7 +73,8 @@ function flapGeometry(len: number, w: number) {
 /** Procedural V3 Ship: steel leeward side, black tiled belly, four flaps, 3 sea-level + 3 vacuum Raptors. */
 function buildShip(): ShipParts {
   const root = new Group();
-  const steel = new MeshStandardMaterial({ color: 0xc9c9c6, metalness: 0.6, roughness: 0.55, roughnessMap: steelRoughness(), envMapIntensity: 0.3 });
+  // flown steel: sooty, streaked and heat-tinted, nothing like the polished vehicle on the pad
+  const steel = new MeshStandardMaterial({ color: 0xb2b6ba, map: sootTexture(), metalness: 0.6, roughness: 0.5, envMapIntensity: 0.75 });
   const tiles = new MeshStandardMaterial({ map: tileTexture(), metalness: 0.05, roughness: 0.82 });
   const dark = new MeshStandardMaterial({ color: 0x1b1c1f, metalness: 0.15, roughness: 0.8, side: DoubleSide });
   const pinMat = new MeshStandardMaterial({ color: 0x8d9298, metalness: 0.75, roughness: 0.4 });
@@ -135,12 +140,12 @@ function buildShip(): ShipParts {
     head.position.y = 0.55;
     g.add(head, mesh(bell(0.66, 1.75), bellMat));
     const mat = new ShaderMaterial({ uniforms: { k: { value: 0 }, t: { value: 0 } }, vertexShader: plumeVS, fragmentShader: plumeFS, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
-    const pg = new CylinderGeometry(0.62, 0.14, 1, 20, 1, true);
+    const pg = new CylinderGeometry(0.62, 0.22, 1, 20, 1, true);
     pg.translate(0, -0.5, 0);
     const plume = new Mesh(pg, mat);
     plume.position.y = -1.75;
     plume.frustumCulled = false;
-    const sprite = new Sprite(new SpriteMaterial({ map: glow, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    const sprite = new Sprite(new SpriteMaterial({ map: glow, color: 0xffb8ec, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
     sprite.position.y = -2.4;
     g.add(plume, sprite);
     root.add(g);
@@ -155,7 +160,7 @@ function buildShip(): ShipParts {
     g.add(head, mesh(bell(1.12, 2.75), bellMat));
     root.add(g);
   }
-  const light = new PointLight(0xffa860, 0, 160, 2);
+  const light = new PointLight(0xffa6d8, 0, 160, 2);
   light.position.y = -30;
   root.add(light);
   return { root, flaps, engines, light };
@@ -166,6 +171,7 @@ export function Ship() {
   const boom = useMemo(() => new Sprite(new SpriteMaterial({ map: glowTexture(), blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 })), []);
   const boomLight = useMemo(() => new PointLight(0xff8a3c, 0, 600, 2), []);
   const boomState = useMemo(() => ({ t: -1, sim: null as unknown }), []);
+  const lit = useMemo(() => ({ at: [-1, -1, -1] }), []);
 
   useFrame(({ clock }) => {
     const sim = useGame.getState().sim;
@@ -179,15 +185,22 @@ export function Ship() {
     const burning = s.spool > 0 && !out;
     const rho = airDensity(s.pos.y);
     engines.forEach((e, i) => {
-      e.g.rotation.set(s.gimbal.x, 0, s.gimbal.z);
-      const k = burning && i < s.engines ? s.spool * (0.9 + 0.1 * Math.random()) : 0;
+      // the engines steer visibly: the commanded gimbal, a little larger than life, and their own shudder
+      const shake = burning ? 0.012 * s.spool : 0;
+      e.g.rotation.set(1.6 * s.gimbal.x + shake * Math.sin(clock.elapsedTime * 37 + i * 2.1), 0, 1.6 * s.gimbal.z + shake * Math.sin(clock.elapsedTime * 29 + i * 1.3));
+      // they light one after another, each with a flash at the nozzle
+      const on = burning && i < s.engines ? Math.min(1, Math.max(0, (s.spool - LIGHT_AT[i]) / 0.5)) : 0;
+      if (on > 0 && lit.at[i] < 0) lit.at[i] = clock.elapsedTime;
+      if (on === 0) lit.at[i] = -1;
+      const flash = lit.at[i] < 0 ? 0 : Math.max(0, 1 - (clock.elapsedTime - lit.at[i]) / 0.45);
+      const k = on * (0.9 + 0.1 * Math.random());
       e.mat.uniforms.k.value = k;
       e.mat.uniforms.t.value = clock.elapsedTime;
       const len = (16 + 20 * s.perEngine) * (1 + (1 - rho / 1.225) * 1.5); // plume expands as air thins
       e.plume.scale.set(1 + 0.25 * s.perEngine, len, 1 + 0.25 * s.perEngine);
       e.plume.visible = k > 0;
-      (e.glow.material as SpriteMaterial).opacity = k * 0.9;
-      e.glow.scale.setScalar(5 + 4 * s.perEngine);
+      (e.glow.material as SpriteMaterial).opacity = Math.min(1, k * 0.9 + flash * 1.4);
+      e.glow.scale.setScalar(5 + 4 * s.perEngine + 9 * flash);
     });
     light.intensity = burning ? s.spool * s.engines * 9000 : 0;
 

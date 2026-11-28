@@ -16,7 +16,7 @@ function canvasTexture(w: number, h: number, draw: Draw, opts: { repeat?: [numbe
   return t;
 }
 
-/** Black hexagonal heat-shield tiles, with the odd lighter replacement tile. */
+/** Black hexagonal heat-shield tiles, each a shade apart, the odd replacement a little greyer (never bright: a bright tile, a pixel or two across, twinkles as the camera moves). */
 export const tileTexture = () =>
   canvasTexture(1024, 1024, (x, w, h) => {
     x.fillStyle = '#08080a';
@@ -26,7 +26,7 @@ export const tileTexture = () =>
       for (let r = -1; r <= h / hh + 1; r++) {
         const cx = c * 1.5 * s, cy = r * hh + (c & 1 ? hh / 2 : 0);
         let v = 20 + Math.random() * 13;
-        if (Math.random() < 0.01) v = 120 + Math.random() * 50;
+        if (Math.random() < 0.02) v = 38 + Math.random() * 12;
         x.fillStyle = `rgb(${v | 0},${v | 0},${(v + 3) | 0})`;
         x.beginPath();
         for (let k = 0; k < 6; k++) {
@@ -38,45 +38,33 @@ export const tileTexture = () =>
     }
   }, { repeat: [1.7, 4.6], srgb: true });
 
-/** Brushed stainless roughness with a weld seam per ring. */
-export const steelRoughness = () =>
-  canvasTexture(256, 256, (x, w, h) => {
-    x.fillStyle = '#6c6c6c';
+/**
+ * The Ship's stainless side after flight: welded rings, streaks running aft, a heat tint along the tile line and
+ * soot from the engines, heaviest at the skirt (v = 0 is the aft end).
+ */
+export const sootTexture = () =>
+  canvasTexture(512, 1024, (x, w, h) => {
+    x.fillStyle = '#9b9d9f';
     x.fillRect(0, 0, w, h);
-    for (let i = 0; i < 900; i++) {
-      const v = 70 + Math.random() * 90;
-      x.strokeStyle = `rgba(${v},${v},${v},.22)`;
-      x.beginPath();
-      const px = Math.random() * w;
-      x.moveTo(px, 0);
-      x.lineTo(px + (Math.random() - 0.5) * 3, h);
-      x.stroke();
+    for (let i = 0; i < 700; i++) {
+      const v = Math.random() < 0.7 ? 40 + Math.random() * 50 : 170 + Math.random() * 60, px = Math.random() * w, py = Math.random() * h;
+      x.strokeStyle = `rgba(${v},${v},${v + 4},${0.05 + Math.random() * 0.12})`;
+      x.lineWidth = 0.5 + Math.random() * 2.5;
+      x.beginPath(); x.moveTo(px, py); x.lineTo(px + (Math.random() - 0.5) * 4, py + 40 + Math.random() * 260); x.stroke();
     }
-    x.fillStyle = '#2e2e2e';
-    x.fillRect(0, 0, w, 3);
-    x.fillStyle = '#a8a8a8';
-    x.fillRect(0, 3, w, 2);
-  }, { repeat: [6, 22] });
-
-/** Tileable wave normal map. */
-export const waterNormals = () =>
-  canvasTexture(256, 256, (x, w, h) => {
-    const img = x.createImageData(w, h);
-    const F = (i: number, j: number) =>
-      Math.sin((i * TAU * 3) / w + Math.sin((j * TAU * 2) / h) * 1.3) + 0.6 * Math.sin(((i + j) * TAU * 5) / w) +
-      0.4 * Math.sin(((2 * i - j) * TAU * 7) / w) + 0.3 * Math.sin(((i - 3 * j) * TAU * 4) / w);
-    for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) {
-        const dx = F(i + 1, j) - F(i - 1, j), dy = F(i, j + 1) - F(i, j - 1);
-        const nx = -dx * 1.6, ny = -dy * 1.6, l = Math.hypot(nx, ny, 1), o = (j * w + i) * 4;
-        img.data[o] = (nx / l * 0.5 + 0.5) * 255;
-        img.data[o + 1] = (ny / l * 0.5 + 0.5) * 255;
-        img.data[o + 2] = (1 / l * 0.5 + 0.5) * 255;
-        img.data[o + 3] = 255;
-      }
+    for (let i = 0; i < 60; i++) {
+      const r = 10 + Math.random() * 50, px = Math.random() * w, py = Math.random() * h;
+      const g = x.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, `rgba(30,28,26,${0.1 + Math.random() * 0.2})`); g.addColorStop(1, 'rgba(30,28,26,0)');
+      x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r);
     }
-    x.putImageData(img, 0, 0);
-  }, { repeat: [500, 500] });
+    for (let y = 0; y < h; y += h / 22) { x.fillStyle = 'rgba(40,40,42,.55)'; x.fillRect(0, y, w, 2); x.fillStyle = 'rgba(200,200,200,.25)'; x.fillRect(0, y + 2, w, 1); }
+    const heat = (x0: number, x1: number) => { const g = x.createLinearGradient(x0, 0, x1, 0); g.addColorStop(0, 'rgba(60,48,70,.65)'); g.addColorStop(1, 'rgba(120,90,60,0)'); x.fillStyle = g; x.fillRect(Math.min(x0, x1), 0, Math.abs(x1 - x0), h); };
+    heat(0, w * 0.12); heat(w, w * 0.88);
+    const soot = x.createLinearGradient(0, h, 0, h * 0.55);
+    soot.addColorStop(0, 'rgba(16,14,12,.92)'); soot.addColorStop(0.35, 'rgba(24,21,18,.55)'); soot.addColorStop(1, 'rgba(24,21,18,0)');
+    x.fillStyle = soot; x.fillRect(0, 0, w, h);
+  }, { srgb: true });
 
 /** Tileable multi-octave value noise, for ground detail close to the camera. */
 export const detailNoise = () =>
@@ -120,6 +108,19 @@ export const cirrusTexture = () =>
           x.fillRect(px + ox - r, py + oy - r, r * 2, r * 2);
         }
       }
+    }
+  });
+
+/** A wisp of smoke: overlapping soft blobs, thinning to nothing at the edge (alpha only matters). */
+export const smokeTexture = () =>
+  canvasTexture(128, 128, (x, w) => {
+    x.clearRect(0, 0, w, w);
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * TAU, d = Math.random() ** 0.7 * w * 0.3, r = w * (0.08 + Math.random() * 0.17);
+      const cx = w / 2 + Math.cos(a) * d, cy = w / 2 + Math.sin(a) * d;
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.10 + Math.random() * 0.14})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(cx - r, cy - r, 2 * r, 2 * r);
     }
   });
 

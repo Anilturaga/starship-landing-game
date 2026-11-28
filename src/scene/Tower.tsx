@@ -1,8 +1,9 @@
 import { useFrame } from '@react-three/fiber';
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { BoxGeometry, Group, InstancedMesh, LatheGeometry, MeshStandardMaterial, Object3D, Vector2, Vector3, type Material } from 'three';
-import { ARM_REACH, ARM_Y, ARMS, CATCH, MOUNT, TOWER } from '../sim/constants';
+import { BoxGeometry, Group, InstancedMesh, MeshStandardMaterial, Object3D, Vector3, type Material } from 'three';
+import { ARM_REACH, ARM_Y, ARMS, CATCH, TOWER } from '../sim/constants';
 import { useGame } from '../state/store';
+import { Glows } from './Effects';
 
 /**
  * Starbase Pad A launch and catch tower, modelled from photos (Wikimedia Commons):
@@ -11,17 +12,17 @@ import { useGame } from '../state/store';
  * on top. The black "chopsticks" are deep trusses on a carriage that rides the tower face; the
  * Ship quick-disconnect arm sits higher up, swung back along the tower.
  */
-const steel = new MeshStandardMaterial({ color: 0x8b9298, metalness: 0.75, roughness: 0.55 });
+const steel = new MeshStandardMaterial({ color: 0x6d7379, metalness: 0.7, roughness: 0.62 }); // weathered, dulled by exhaust
 const black = new MeshStandardMaterial({ color: 0x26282b, metalness: 0.5, roughness: 0.55 });
 const core = new MeshStandardMaterial({ color: 0x4a4e53, metalness: 0.4, roughness: 0.7 });
 const rail = new MeshStandardMaterial({ color: 0xd8dadc, metalness: 0.8, roughness: 0.3 });
 const concrete = new MeshStandardMaterial({ color: 0xa29f98, roughness: 0.92 });
 
 /** [ax, ay, az, bx, by, bz, thickness] */
-type Beam = [number, number, number, number, number, number, number];
+export type Beam = [number, number, number, number, number, number, number];
 
 /** All beams of one material as a single instanced mesh. */
-function Beams({ beams, material }: { beams: Beam[]; material: Material }) {
+export function Beams({ beams, material }: { beams: Beam[]; material: Material }) {
   const ref = useRef<InstancedMesh>(null);
   const box = useMemo(() => new BoxGeometry(1, 1, 1), []);
   useLayoutEffect(() => {
@@ -120,10 +121,12 @@ function qdBeams(): Beam[] {
 function Arm({ side }: { side: number }) {
   const ref = useRef<Group>(null);
   const beams = useMemo(() => armBeams(side), [side]);
+  const lights = useMemo(() => armLights(side), [side]);
   useFrame(() => { ref.current!.position.z = useGame.getState().sim.world.arms.face[side > 0 ? 1 : 0]; });
   return (
     <group ref={ref}>
       <Beams beams={beams} material={black} />
+      <Glows lights={lights} />
       <mesh material={rail} position={[CATCH.x, ARM_Y + 0.1, side * ARMS.depth / 2]} castShadow>
         <boxGeometry args={[7, 0.4, 2]} />
       </mesh>
@@ -131,20 +134,28 @@ function Arm({ side }: { side: number }) {
   );
 }
 
-/** Orbital launch mount: a ring table on six legs (profile lathed). */
-function mountRing() {
-  const r0 = 6.5, r1 = MOUNT.radius - 1, y0 = MOUNT.top - 5, y1 = MOUNT.top;
-  return new LatheGeometry([new Vector2(r0, y0), new Vector2(r1, y0), new Vector2(r1, y1), new Vector2(r0, y1), new Vector2(r0, y0)], 48);
+const WORK: [number, number, number] = [1, 0.88, 0.7], BEACON: [number, number, number] = [1, 0.12, 0.06];
+/** Work lights up the tower's corners, beacons on the top and the lightning mast. */
+function towerLights() {
+  const { x: cx, width: w, height: H } = TOWER, h = w / 2 + 0.3;
+  const out: { p: [number, number, number]; c: [number, number, number]; size: number; blink?: number }[] = [];
+  for (let y = 12; y < H; y += 13.5) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if ((y / 13.5 + sx + sz) % 2 < 1.5) out.push({ p: [cx + sx * h, y, sz * h], c: WORK, size: 0.9 });
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) out.push({ p: [cx + sx * (w * 0.6), H + 1.4, sz * (w * 0.6)], c: BEACON, size: 1.4, blink: 1.6 });
+  out.push({ p: [cx - 2, H + 5.4, -2], c: BEACON, size: 1.8, blink: 1.6 });
+  return out;
 }
+/** Floodlights along a chopstick, looking down the catch. */
+const armLights = (side: number) => [6, 12, 18, 23].map((x) => ({ p: [x, ARM_Y + 1.6, side * (ARMS.depth + 0.4)] as [number, number, number], c: WORK, size: 1.3 }));
 
 export function CatchTower() {
   const t = useMemo(towerBeams, []);
   const arms = useMemo(() => [...carriageBeams(), ...qdBeams()], []);
-  const ring = useMemo(mountRing, []);
+  const lights = useMemo(towerLights, []);
   const { x: cx, width: w, height: H } = TOWER;
   return (
     <group>
       <Beams beams={t} material={steel} />
+      <Glows lights={lights} />
       <Beams beams={arms} material={black} />
       <mesh material={core} position={[cx, H / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[w * 0.32, H - 2, w * 0.32]} />
@@ -160,17 +171,6 @@ export function CatchTower() {
       </mesh>
       <Arm side={-1} />
       <Arm side={1} />
-      <group position={[CATCH.x, 0, CATCH.z]}>
-        {Array.from({ length: 6 }, (_, i) => {
-          const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-          return (
-            <mesh key={i} material={concrete} position={[Math.cos(a) * (MOUNT.radius - 2.5), (MOUNT.top - 5) / 2, Math.sin(a) * (MOUNT.radius - 2.5)]} rotation={[0, -a, 0]} castShadow receiveShadow>
-              <boxGeometry args={[3.2, MOUNT.top - 5, 2.2]} />
-            </mesh>
-          );
-        })}
-        <mesh geometry={ring} material={steel} castShadow receiveShadow />
-      </group>
     </group>
   );
 }

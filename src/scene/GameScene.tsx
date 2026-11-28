@@ -6,8 +6,9 @@ import { applyInput } from '../state/input';
 import { useGame } from '../state/store';
 import { view } from '../state/view';
 import { CameraRig } from './CameraRig';
+import { Effects } from './Effects';
 import { Ship } from './Ship';
-import { Sky, SUN_DIR } from './Sky';
+import { HAZE_DENSITY, Sky, SUN_DIR } from './Sky';
 import { World } from './World';
 
 /** The physical sky is bright, so the camera exposes down and the lights compensate. */
@@ -85,14 +86,15 @@ export function GameScene() {
       camera={{ fov: 50, near: 0.05, far: 80000, position: [600, 2600, -100] }}
     >
       <SimDriver />
-      <fogExp2 attach="fog" args={[fog, 0.00005]} />
+      <fogExp2 attach="fog" args={[fog, HAZE_DENSITY]} />
       <Sky />
       <Sun />
-      <hemisphereLight args={[0x8592b4, 0x3d3229, 0.26 / EXPOSURE]} />
+      <hemisphereLight args={[0x9796a6, 0x4a3a2c, 0.26 / EXPOSURE]} />
       <Suspense fallback={null}>
         <World />
       </Suspense>
       <Ship />
+      <Effects />
       <CameraRig />
       <ViewProbe />
     </Canvas>

@@ -17,7 +17,7 @@ const HAZE = /* glsl */ `
   vec3 sunsetHaze(vec3 d) {
     vec2 h = normalize(d.xz + vec2(1e-5));
     float toward = dot(h, normalize(${v3(SUN_DIR)}.xz)) * 0.5 + 0.5;
-    return mix(vec3(0.27, 0.27, 0.35), vec3(1.0, 0.58, 0.28), pow(toward, 4.0));
+    return mix(vec3(0.4, 0.38, 0.46), vec3(1.0, 0.58, 0.28), pow(toward, 4.0));
   }`;
 
 // Fog takes its colour from the view direction (the scene's fog colour is left white and ignored).
@@ -32,12 +32,19 @@ ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
   #endif
   ${HAZE}
 #endif`;
-ShaderChunk.fog_fragment = `#ifdef USE_FOG
-  #ifdef FOG_EXP2
-    float fogFactor = 1.0 - exp(- fogDensity * fogDensity * vFogDepth * vFogDepth);
-  #else
-    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
-  #endif
+/**
+ * Haze thickest near the ground and thinning with height (scale height HAZE_H): the optical depth along the view
+ * ray through an exponential atmosphere, so low distant ground fades into the horizon while the sky above a high
+ * camera stays clear. The fog density is the haze's extinction (per metre) at sea level.
+ */
+const HAZE_H = 1000;
+/** The haze's extinction at sea level, per metre: a third of the light from 6 km of low ground is lost. */
+export const HAZE_DENSITY = 0.00012;
+ShaderChunk.fog_fragment = `#if defined(USE_FOG) && defined(FOG_EXP2)
+  float fogL = length(vFogDir), fogDy = vFogDir.y / max(fogL, 1e-3);
+  float fogK = fogL * fogDy / ${HAZE_H.toFixed(1)};
+  float fogPath = abs(fogK) > 1e-3 ? (1.0 - exp(-fogK)) / fogK : 1.0 - 0.5 * fogK;
+  float fogFactor = 1.0 - exp(-fogDensity * exp(-max(cameraPosition.y, 0.0) / ${HAZE_H.toFixed(1)}) * fogL * fogPath);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, sunsetHaze(normalize(vFogDir)), fogFactor);
 #endif`;
 
@@ -46,20 +53,9 @@ ShaderChunk.fog_fragment = `#ifdef USE_FOG
  * and the blue band of the Earth's shadow opposite it, and cirrus streaks lit from below, gold near the sun
  * and rose away from it. Colours are pre-exposure (the renderer exposes down and tone maps).
  */
-function skyMaterial(clouds: boolean) {
-  return new ShaderMaterial({
-    uniforms: { sunDir: { value: SUN_DIR }, cirrus: { value: cirrusTexture() }, drift: { value: 0 } },
-    side: BackSide,
-    depthWrite: false,
-    depthTest: false,
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: /* glsl */ `
-      uniform vec3 sunDir; uniform sampler2D cirrus; uniform float drift; varying vec3 vDir;
-      ${HAZE}
-      void main(){
-        vec3 d = normalize(vDir);
+export const skyGLSL = (clouds: boolean) => /* glsl */ `
+      uniform vec3 sunDir; uniform sampler2D cirrus; uniform float drift;
+      vec3 skyColor(vec3 d) {
         float h = max(d.y, 0.0);
         float s = dot(d, sunDir), sp = max(s, 0.0);
         float toward = dot(normalize(d.xz + vec2(1e-5)), normalize(sunDir.xz)) * 0.5 + 0.5;
@@ -83,12 +79,39 @@ function skyMaterial(clouds: boolean) {
           vec3 lit = mix(vec3(1.2, 0.55, 0.75), vec3(4.0, 1.7, 0.5), pow(toward, 2.5)) * (1.0 + pow(sp, 4.0) * 2.5);
           col = mix(col, lit, a);
         }` : ''}
+        return col;
+      }`;
+
+/** The sky's uniforms, shared with anything that reflects it (the sea), so its clouds drift together. */
+let cirrus: ReturnType<typeof cirrusTexture> | null = null;
+export const SKY_UNIFORMS = { sunDir: { value: SUN_DIR }, cirrus: { value: null as ReturnType<typeof cirrusTexture> | null }, drift: { value: 0 } };
+export const skyUniforms = () => {
+  SKY_UNIFORMS.cirrus.value = cirrus ??= cirrusTexture();
+  return SKY_UNIFORMS;
+};
+
+function skyMaterial(clouds: boolean) {
+  return new ShaderMaterial({
+    uniforms: clouds ? skyUniforms() : { sunDir: { value: SUN_DIR }, cirrus: { value: null }, drift: { value: 0 } },
+    side: BackSide,
+    depthWrite: false,
+    depthTest: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 vDir;
+      ${HAZE}
+      ${skyGLSL(clouds)}
+      void main(){
+        vec3 d = normalize(vDir);
+        vec3 col = skyColor(d);
         col = mix(col, vec3(0.35, 0.3, 0.32), smoothstep(0.0, -0.05, d.y));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        // right at the horizon, the same haze as the fog on distant ground
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, sunsetHaze(d), smoothstep(0.035, 0.0, d.y) * 0.85);
+        // right at the horizon, the same haze as the fog on distant ground; below it (past the sea's edge), only haze
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, sunsetHaze(d), min(1.0, smoothstep(0.035, 0.0, d.y) * 0.85 + smoothstep(0.0, -0.01, d.y) * 0.15));
       }`,
   });
 }

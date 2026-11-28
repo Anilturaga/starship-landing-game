@@ -3,6 +3,7 @@ import { CapsuleGeometry, ClampToEdgeWrapping, MeshStandardMaterial } from 'thre
 import { CATCH } from '../sim/constants';
 import { concreteTexture } from './textures';
 import { Terrain } from './Terrain';
+import { Pad } from './Pad';
 import { CatchTower } from './Tower';
 
 const tankMat = new MeshStandardMaterial({ color: 0xdfe1e2, metalness: 0.25, roughness: 0.55 });
@@ -26,10 +27,9 @@ function TankFarm() {
 }
 
 /**
- * Concrete footing under the tower and the mount only; the pad around it is the 0.3 m survey imagery (the rest of
- * the real site is sand there). A thin slab, so it never sits coplanar with the ground.
+ * The pad's concrete apron round the tower and the mount, sooted round the mount by the engines. A thin slab, so it never sits coplanar with the ground.
  */
-const FOOT = { x0: -17, x1: 29, z0: -15, z1: 15 };
+const FOOT = { x0: -40, x1: 58, z0: -40, z1: 40 };
 function Footing() {
   const mat = useMemo(() => {
     const w = FOOT.x1 - FOOT.x0, h = FOOT.z1 - FOOT.z0;
@@ -50,6 +50,7 @@ export function World() {
       <Terrain />
       <Footing />
       <CatchTower />
+      <Pad />
       <TankFarm />
     </>
   );
