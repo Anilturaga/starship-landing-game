@@ -58,7 +58,10 @@ it('B5: the arms verdict: caught only within limits, and "one arm" only when not
         hits: new Set([hit]), prop: 10_000, q: 0, qSide: 0, speed: Math.hypot(descent, sideways),
         offset, descent, sideways, tilt, inOcean: false, overArms: true, aboveArms: 0,
       };
+      // flipped upright (engines spun, then nearly vertical) with the arms closing, so the arms could take this step too: contact must still end the flight
+      for (let i = 0; i < 2; i++) a.send({ type: 'ATTITUDE', tilt: 0, thr: 0.5, spool: 1 });
+      a.send({ type: 'STEP', m: { ...m, hits: new Set(), aboveArms: 10 } });
       a.send({ type: 'STEP', m });
-      expect(a.getSnapshot().value.outcome).toEqual(!within(m, limits) ? { crash: 'armsOverLimit' } : hit === 'arms' ? 'caught' : { crash: 'armOpen' });
+      expect(a.getSnapshot().value).toEqual(!within(m, limits) ? { crash: 'armsOverLimit' } : hit === 'arms' ? 'caught' : { crash: 'armOpen' });
     }), { numRuns: 500, seed: 7 });
 });

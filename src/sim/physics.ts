@@ -40,7 +40,7 @@ export interface ShipState {
   spool: number; // 0..1 engine spin-up
   /** Which attitude the fly-by-wire flies the stick against (decided by the flight machine, flight.ts). */
   ref: Reference;
-  /** Engines the propellant feed can supply (flight.ts propulsion region). */
+  /** Engines the propellant feed can supply (flight.ts: airborne.engines.feed). */
   available: number;
   flaps: number[]; // fold angle per FLAPS entry, rad
   // Derived each step (read by HUD, visuals and guidance)
@@ -61,8 +61,8 @@ export interface ShipState {
 export interface Env {
   law: Law;
   wind: [number, number, number];
-  /** Reports the tilt (deg) and whether the engines are lit, and returns the attitude to fly against. */
-  attitude: (tilt: number, lit: boolean) => Reference;
+  /** Reports the tilt (deg), once the engines have spun this step, and returns the attitude to fly against. */
+  attitude: (tilt: number) => Reference;
 }
 
 export function createShip(propellant: number): ShipState {
@@ -158,7 +158,7 @@ export function physStep(s: ShipState, dt: number, env: Env, world: SiteWorld) {
   const avail = aF + aG + RCS_TORQUE;
   const Ip = m * (LENGTH * LENGTH / 12 + RADIUS * RADIUS / 4);
   const Ir = (m * RADIUS * RADIUS) / 2;
-  s.ref = env.attitude((Math.acos(clamp(A.y, -1, 1)) * 180) / Math.PI, s.thr > THROTTLE_OFF && s.spool > 0.3);
+  s.ref = env.attitude((Math.acos(clamp(A.y, -1, 1)) * 180) / Math.PI);
   const r = desiredRates(s, env.law, RATES);
   const tx = clamp(Ip * 3 * (r.x - s.w.x), -avail, avail);
   const tz = clamp(Ip * 3 * (r.z - s.w.z), -avail, avail);

@@ -1,9 +1,9 @@
 import { Vector3 } from 'three';
 import {
-  ARM_REACH, ARM_Y, ARMS, CATCH, DRY_MASS, ENGINE_OUT_PROP, FLIP_ALT, G0, HALF, MAX_TILT, PIN_OFFSET, RADIUS, RAPTOR_THRUST, shoreX, SL_ENGINES, THROTTLE_OFF,
+  ARM_REACH, ARM_Y, ARMS, CATCH, DRY_MASS, ENGINE_OUT_PROP, FLIP_ALT, G0, HALF, MAX_TILT, PIN_OFFSET, RADIUS, RAPTOR_THRUST, shoreX, SL_ENGINES, SPUN, THROTTLE_OFF,
 } from './constants';
 import { BELLY_PITCH, inGate } from './control';
-import type { GuideTick } from './flight';
+import type { GuideTick, Phase } from './flight';
 import { bodyAxes, deltaVLeft, type ShipState } from './physics';
 
 /**
@@ -29,7 +29,6 @@ const MAX_THRUST = SL_ENGINES * RAPTOR_THRUST;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const deg = (r: number) => (r * 180) / Math.PI;
 
-export type GuidePhase = 'glide' | 'light' | 'flip' | 'descend';
 export interface Abort {
   why: string;
   /** Head for the Gulf, or set down on open ground away from the tower. */
@@ -38,7 +37,7 @@ export interface Abort {
 
 /** The flight computer's suggestion. null = no cue for that control. */
 export interface Guide {
-  phase: GuidePhase;
+  phase: Phase;
   stick: { x: number; y: number } | null;
   throttle: number | null;
   abort: Abort | null;
@@ -50,7 +49,9 @@ export const createGuide = (): Guide => ({ phase: 'glide', stick: null, throttle
 export interface View {
   A: Vector3; BX: Vector3; BZ: Vector3;
   pin: Vector3; base: Vector3; vel: Vector3; vh: Vector3;
-  vs: number; tilt: number; alt: number; hArm: number; mass: number; lit: boolean;
+  vs: number; tilt: number; alt: number; hArm: number; mass: number;
+  /** The throttle asks for the engines; they have spun up enough to steer. */
+  lit: boolean; spun: boolean;
 }
 
 const ax = { x: new Vector3(), y: new Vector3(), z: new Vector3() };
@@ -74,6 +75,7 @@ function look(s: ShipState): View {
     hArm: pin.y - ARM_Y,
     mass,
     lit: s.thr > THROTTLE_OFF,
+    spun: s.thr > THROTTLE_OFF && s.spool > SPUN,
   };
 }
 
@@ -187,9 +189,6 @@ export function observe(s: ShipState): { tick: GuideTick; view: View } {
   return {
     view: v,
     tick: {
-      upright: s.ref === 'upright',
-      lit: v.lit,
-      spun: v.lit && s.spool > 0.3,
       low: v.alt < FLIP_ALT + 60,
       lost: assess(s, v, s.ref === 'belly' && !v.lit),
     },
@@ -209,10 +208,9 @@ export function steer(v: View, g: Guide) {
     stick = glide(v, g, d, dir);
   } else {
     // light the Raptors, then swing the Ship upright
-    const spun = g.phase === 'flip';
-    stick = spun ? flipCue(v.BX.y, v.BZ.y) : { x: 0, y: 0 };
+    stick = g.phase === 'flip' ? flipCue(v.BX.y, v.BZ.y) : { x: 0, y: 0 };
     const h = Math.max(1, g.abort ? v.base.y : v.hArm);
-    const burn = flipBurn(v.vs, h, v.tilt, spun, v.lit);
+    const burn = flipBurn(v.vs, h, v.tilt, v.spun, v.lit);
     g.throttle = burn === 'off' ? 0 : burn === 'min' ? 0.15 : clamp((((v.vs * v.vs) / (2 * h) + G0) * v.mass) / MAX_THRUST, 0.15, 1);
   }
   g.stick = inGate(stick.x, stick.y, GATE);

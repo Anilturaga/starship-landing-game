@@ -9,7 +9,7 @@ export type OutcomeKind = 'caught' | 'crash' | 'ground' | 'ocean';
 
 export interface Outcome {
   kind: OutcomeKind;
-  /** The flight machine's outcome state, e.g. 'crash.tower.mast' (flight.ts). */
+  /** The flight machine's final state, e.g. 'crash.tower.mast' (flight.ts). */
   cause: string;
   why: string;
   /** Distance of the pins from the catch axis, m. */
@@ -58,12 +58,12 @@ export function measure(s: ShipState, hits: ReadonlySet<Hit>): Measured {
   };
 }
 
-/** What the end card says for each way a flight can end (the flight machine's outcome states). */
+/** What the end card says for each way a flight can end (the flight machine's final states). */
 export const WHY: Record<string, (m: Measured, l: CatchLimits) => string> = {
   'caught': () => 'The Ship settled onto the arms within limits.',
   'ground': () => 'The Ship touched down upright, but on the ground instead of in the arms.',
-  'ocean.soft': () => 'Soft splashdown in the Gulf. The Ship is lost, but the tower and pad are safe.',
-  'ocean.hard': (m) => `The Ship hit the water at ${m.speed.toFixed(0)} m/s. It is lost, but the tower and pad are safe.`,
+  'ocean.splashdown': () => 'Soft splashdown in the Gulf. The Ship is lost, but the tower and pad are safe.',
+  'ocean.impact': (m) => `The Ship hit the water at ${m.speed.toFixed(0)} m/s. It is lost, but the tower and pad are safe.`,
   'crash.tower.mast': () => 'The Ship hit the tower.',
   'crash.tower.carriage': () => 'The Ship hit the carriage that carries the arms.',
   'crash.tower.qdArm': () => 'The Ship hit the quick-disconnect arm high on the tower.',

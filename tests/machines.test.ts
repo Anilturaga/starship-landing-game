@@ -53,7 +53,7 @@ describe('flight machine: new ways a flight can end', () => {
   });
 });
 
-describe('flight machine: propulsion', () => {
+describe('flight machine: engines', () => {
   it('loses one engine when the tanks run low, then all of them when dry, and falls', () => {
     const sim = new Simulation(MODES.pilot);
     sim.ship.prop = 2600;
@@ -64,8 +64,8 @@ describe('flight machine: propulsion', () => {
       sim.step();
       expect(sim.ship.engines).toBeLessThanOrEqual(available);
       expect(Number.isFinite(sim.ship.pos.y)).toBe(true);
-      const p = sim.flight.getSnapshot().value.propulsion;
-      if (seen.at(-1) !== p) seen.push(p);
+      const p = sim.airborne?.engines.feed;
+      if (p && seen.at(-1) !== p) seen.push(p);
     }
     expect(seen).toEqual(['nominal', 'engineOut', 'starved']);
     expect(sim.outcome?.why).toMatch(/The tanks had run dry\.$/);
@@ -77,7 +77,8 @@ describe('flight machine: flight computer', () => {
     const sim = new Simulation(MODES.expert);
     sim.runGuide();
     for (let i = 0; i < 120 * 20; i++) sim.step();
-    expect(sim.computer).toBeNull();
+    expect(sim.guided).toBe(false);
+    expect(sim.airborne?.target ?? 'tower').toBe('tower');
     expect(sim.guide.stick).toBeNull();
   });
 
@@ -87,22 +88,25 @@ describe('flight machine: flight computer', () => {
       const step = sim.step.bind(sim);
       sim.step = () => {
         step();
-        const v = sim.flight.getSnapshot().value;
+        const p = sim.airborne?.phase;
+        const a = p && typeof p === 'object' && 'descend' in p ? p.descend : null;
         if (phases.at(-1) !== sim.guide.phase) phases.push(sim.guide.phase);
-        if (arms.at(-1) !== v.arms) arms.push(v.arms);
+        if (a && arms.at(-1) !== a) arms.push(a);
       };
     });
     expect(phases).toEqual(['glide', 'light', 'flip', 'descend']);
-    expect(arms).toEqual(['open', 'closing']);
+    expect(arms).toEqual(['approach', 'closing']);
   });
 
   it('the arms hold where they are once the pins are level with them, and open when the Ship leaves', () => {
     const a = createActor(flightMachine, { input: { limits: MODES.pilot.limits } }).start();
+    for (let i = 0; i < 2; i++) a.send({ type: 'ATTITUDE', tilt: 0, thr: 0.5, spool: 1 }); // the flip, then upright: descending onto the arms
     const at = (aboveArms: number, overArms = true) => {
       a.send({ type: 'STEP', m: { hits: new Set(), prop: 1e4, q: 0, qSide: 0, speed: 1, offset: 0, descent: 1, sideways: 0, tilt: 0, inOcean: false, overArms, aboveArms } });
-      return a.getSnapshot().value.arms;
+      return a.getSnapshot().value;
     };
-    expect([at(50), at(10), at(0.1), at(10), at(10, false)]).toEqual(['open', 'closing', 'holding', 'closing', 'open']);
+    expect([at(50), at(10), at(0.1), at(10), at(10, false)].map((v) => typeof v === 'object' && 'airborne' in v && typeof v.airborne.phase === 'object' && 'descend' in v.airborne.phase && v.airborne.phase.descend))
+      .toEqual(['approach', 'closing', 'holding', 'closing', 'approach']);
   });
 });
 

@@ -1,12 +1,16 @@
 import { Vector3 } from 'three';
 import { createActor } from 'xstate';
 import { ARM_Y, CATCH, PIN_HALF, SL_ENGINES, STEP } from './constants';
-import { attitudeMachine, computerMachine, flightMachine } from './flight';
+import { flightMachine, REFERENCE, type Phase } from './flight';
 import { createGuide, observe, steer, type Guide } from './guidance';
 import type { Mode } from './modes';
 import { measure, outcomeOf, pinPos, type Outcome } from './outcome';
 import { createShip, physStep, type Env, type ShipState } from './physics';
 import { ARM_TOP, SiteWorld } from './world';
+
+type PhaseValue = NonNullable<Simulation['airborne']>['phase'];
+/** The flight machine's phase: belly-flop's glide or light, the flip, or descend (without the arms inside it). */
+const phaseOf = (v: PhaseValue): Phase => (typeof v === 'string' ? v : 'belly' in v ? v.belly : 'descend');
 
 /** The deepest active state, as a dotted path (e.g. 'crash.tower.mast'). */
 function leaf(v: unknown): string {
@@ -38,10 +42,10 @@ export class Simulation {
   autoSlow = false;
   timeScale = 1;
 
-  /** The machines that take every discrete decision of this flight (flight.ts); no computer in Expert. */
-  readonly attitude = createActor(attitudeMachine).start();
-  readonly computer;
+  /** The statechart that takes every discrete decision of this flight (flight.ts). */
   readonly flight;
+  /** Whether this flight has a flight computer (Cadet and Pilot). */
+  readonly guided: boolean;
   private env: Env;
   private acc = 0;
   private guideSteps = 0;
@@ -50,14 +54,14 @@ export class Simulation {
   constructor(mode: Mode) {
     this.mode = mode;
     this.ship = createShip(mode.propellant);
-    this.computer = mode.guides || mode.autoThrottle ? createActor(computerMachine).start() : null;
     this.flight = createActor(flightMachine, { input: { limits: mode.limits } }).start();
+    this.guided = mode.guides || mode.autoThrottle;
     this.env = {
       law: mode.law,
       wind: mode.wind,
-      attitude: (tilt, lit) => {
-        this.attitude.send({ type: 'ATTITUDE', tilt, lit });
-        return this.attitude.getSnapshot().value;
+      attitude: (tilt) => {
+        this.flight.send({ type: 'ATTITUDE', tilt, thr: this.ship.thr, spool: this.ship.spool });
+        return REFERENCE[phaseOf(this.airborne!.phase)];
       },
     };
   }
@@ -79,45 +83,52 @@ export class Simulation {
   step() {
     if (this.outcome) return;
     const s = this.ship;
-    this.world.moveArms(s, this.flight.getSnapshot().value.arms);
+    const p = this.airborne!.phase;
+    this.world.moveArms(s, typeof p === 'object' && 'descend' in p && p.descend !== 'approach' ? p.descend : 'open');
     const m = measure(s, physStep(s, STEP, this.env, this.world));
     this.flight.send({ type: 'STEP', m });
-    const { propulsion, outcome } = this.flight.getSnapshot().value;
-    // guidance still sizes its throttle for three engines: with one out, the most it gets is two thirds
-    s.available = propulsion === 'nominal' ? SL_ENGINES : SL_ENGINES - 1;
-    if (propulsion === 'starved') s.thr = 0;
-    if (outcome !== 'flying') {
-      const cause = leaf(outcome);
-      this.outcome = outcomeOf(cause, m, this.mode.limits, s.t, propulsion === 'starved');
+    const a = this.airborne;
+    if (!a) {
+      const cause = leaf(this.flight.getSnapshot().value);
+      this.outcome = outcomeOf(cause, m, this.mode.limits, s.t, m.prop <= 0);
       s.thr = 0;
       if (cause === 'caught') s.pos.y += ARM_TOP + PIN_HALF - pinPos(s, this.pin).y; // rest the pins on the arms
       s.vel.set(0, 0, 0);
       s.w.set(0, 0, 0);
       return;
     }
+    // guidance still sizes its throttle for three engines: with one out, the most it gets is two thirds
+    const { feed } = a.engines;
+    s.available = feed === 'nominal' ? SL_ENGINES : SL_ENGINES - 1;
+    if (feed === 'starved') s.thr = 0;
     if (++this.guideSteps === GUIDE_EVERY) {
       this.guideSteps = 0;
       this.runGuide();
     }
   }
 
+  /** What the flight machine has decided while the Ship is in the air (null once the flight has ended). */
+  get airborne() {
+    const v = this.flight.getSnapshot().value;
+    return typeof v === 'object' && 'airborne' in v ? v.airborne : null;
+  }
+
   /** Runs the flight computer now: its machine decides the phase and any abort, then it works out the cues. */
   runGuide() {
-    if (!this.computer) return; // Expert: no flight computer
+    if (!this.guided || this.outcome) return; // Expert: no flight computer
     const { tick, view } = observe(this.ship);
-    this.computer.send({ type: 'GUIDE', tick });
-    const { value, context } = this.computer.getSnapshot();
+    this.flight.send({ type: 'GUIDE', tick });
+    const { context } = this.flight.getSnapshot();
+    const { phase, target } = this.airborne!;
     const g = this.guide;
-    g.phase = value.phase;
-    g.abort = value.abort === 'none' ? null : { mode: value.abort, why: context.why! };
+    g.phase = phaseOf(phase);
+    g.abort = target === 'tower' ? null : { mode: target, why: context.why! };
     steer(view, g);
     if (this.mode.autoThrottle) this.ship.thr = g.throttle ?? 0;
   }
 
-  /** Stop the machines and release the Rapier world (WebAssembly memory). */
+  /** Stop the machine and release the Rapier world (WebAssembly memory). */
   dispose() {
-    this.attitude.stop();
-    this.computer?.stop();
     this.flight.stop();
     this.world.free();
   }

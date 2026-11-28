@@ -23,6 +23,8 @@ export const SPIN_UP_S = 1.5;
 export const SPIN_DOWN_S = 0.35;
 /** Throttle requests at or below this are "engines off". */
 export const THROTTLE_OFF = 0.03;
+/** Spun up past this, the engines can steer the Ship (throttle above THROTTLE_OFF asks for them). */
+export const SPUN = 0.3;
 /** Below this much propellant the header tanks can no longer feed all three engines, and one flames out. */
 export const ENGINE_OUT_PROP = 2000; // kg
 

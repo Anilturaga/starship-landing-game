@@ -1,96 +1,31 @@
-import { assign, setup } from 'xstate';
-import { BREAKUP_Q, BREAKUP_Q_BROADSIDE, ENGINE_OUT_PROP } from './constants';
+import { and, assign, not, or, setup, stateIn } from 'xstate';
+import { BREAKUP_Q, BREAKUP_Q_BROADSIDE, ENGINE_OUT_PROP, SPUN, THROTTLE_OFF } from './constants';
+import type { Reference } from './control';
 import type { Abort } from './guidance';
 import type { CatchLimits } from './modes';
 import type { Hit } from './world';
 
 /**
- * Every discrete decision of a flight, as XState machines. The physics measures, the machines decide:
- * Simulation sends them what the physics measured and reads back what they decided. Three machines, each fed
- * at its own rate, because no decision needs another machine's event (one parallel machine was 23% slower):
+ * A flight, as one XState statechart: the physics measures, the machine decides. Simulation sends it what the
+ * physics measured and reads back what it decided.
  *
- * - attitudeMachine (every step, mid-physics): which attitude the fly-by-wire flies the stick against
- * - computerMachine (ten times a second, not in Expert): what the flight computer is doing, and whether it has
- *   given up on the catch
- * - flightMachine (every step, after physics): propellant feed, chopsticks, and how the flight ended
+ *   airborne ──▶ caught | ground | ocean ▸ | crash ▸   (any contact or breakup ends the flight)
+ *   ├ phase:   belly ▸ (glide ─▶ light) ─▶ flip ⇄ descend ▸ (approach ─▶ closing ⇄ holding: the arms)
+ *   ├ engines: ignition (off, spinning, lit) beside the propellant feed (nominal, engine out, starved)
+ *   └ target:  where the flight computer is taking the Ship: the tower, or an abort to the ocean or clear ground
+ *
+ * The phase is both which attitude the fly-by-wire flies the stick against and what the flight computer cues.
+ * Three events, each at its own point of a physics step: ATTITUDE mid-step (the fly-by-wire needs the answer
+ * there), STEP after it, GUIDE ten times a second from the flight computer (Cadet and Pilot).
  */
 
-/** The flip starts once the engines are lit and the nose is coming up; it is upright below 20°, tipped over above 60°. */
-export const attitudeMachine = setup({
-  types: { events: {} as { type: 'ATTITUDE'; tilt: number; lit: boolean } },
-  guards: {
-    flipStarted: ({ event }) => event.lit && event.tilt < 78,
-    nearlyUpright: ({ event }) => event.tilt < 20,
-    tippedOver: ({ event }) => event.tilt > 60,
-  },
-}).createMachine({
-  id: 'attitude',
-  initial: 'belly',
-  states: {
-    belly: { on: { ATTITUDE: [{ guard: 'nearlyUpright', target: 'upright' }, { guard: 'flipStarted', target: 'flip' }] } },
-    flip: { on: { ATTITUDE: { guard: 'nearlyUpright', target: 'upright' } } },
-    upright: { on: { ATTITUDE: { guard: 'tippedOver', target: 'flip' } } },
-  },
-});
-
-/** What the flight computer sees on one of its ticks. */
+/** What the computer sees on one of its ticks, beyond what the machine already knows. */
 export interface GuideTick {
-  upright: boolean;
-  /** Engines requested on, and spun up enough to steer with. */
-  lit: boolean;
-  spun: boolean;
-  /** Low enough to light the engines regardless. */
+  /** Low enough to light the engines for the flip. */
   low: boolean;
   /** The catch is no longer possible, and where to go instead (null: still possible). */
   lost: Abort | null;
 }
-
-export const computerMachine = setup({
-  types: { context: {} as { why: string | null }, events: {} as { type: 'GUIDE'; tick: GuideTick } },
-  guards: {
-    upright: ({ event }) => event.tick.upright,
-    spun: ({ event }) => (event.tick.lit || event.tick.low) && event.tick.spun,
-    lighting: ({ event }) => event.tick.lit || event.tick.low,
-    lostToOcean: ({ event }) => event.tick.lost?.mode === 'ocean',
-    lostToClear: ({ event }) => event.tick.lost?.mode === 'clear',
-  },
-  actions: { latch: assign({ why: ({ event }) => event.tick.lost?.why ?? null }) },
-}).createMachine({
-  id: 'computer',
-  type: 'parallel',
-  context: { why: null },
-  states: {
-    // re-decided on every tick from what the Ship is doing
-    phase: {
-      initial: 'glide',
-      on: {
-        GUIDE: [
-          { guard: 'upright', target: '.descend' },
-          { guard: 'spun', target: '.flip' },
-          { guard: 'lighting', target: '.light' },
-          { target: '.glide' },
-        ],
-      },
-      states: { glide: {}, light: {}, flip: {}, descend: {} },
-    },
-    // once given up, never taken back
-    abort: {
-      initial: 'none',
-      states: {
-        none: {
-          on: {
-            GUIDE: [
-              { guard: 'lostToOcean', target: 'ocean', actions: 'latch' },
-              { guard: 'lostToClear', target: 'clear', actions: 'latch' },
-            ],
-          },
-        },
-        ocean: {},
-        clear: {},
-      },
-    },
-  },
-});
 
 /** What the physics measured in a step, for the decisions taken after it. */
 export interface Measured {
@@ -111,95 +46,174 @@ export interface Measured {
   aboveArms: number;
 }
 
+export type FlightEvent =
+  /** Mid-step: the Ship's tilt from vertical (deg), throttle (0..1) and how far its engines have spun up (0..1). */
+  | { type: 'ATTITUDE'; tilt: number; thr: number; spool: number }
+  | { type: 'STEP'; m: Measured }
+  | { type: 'GUIDE'; tick: GuideTick };
+
+export type Phase = 'glide' | 'light' | 'flip' | 'descend';
+/** The attitude the fly-by-wire flies the stick against in each phase. */
+export const REFERENCE: Record<Phase, Reference> = { glide: 'belly', light: 'belly', flip: 'flip', descend: 'upright' };
+
 export const within = (m: Measured, l: CatchLimits) => m.offset < l.off && m.descent < l.vs && m.sideways < l.hs && m.tilt < l.tilt;
-type Args = { context: { limits: CatchLimits }; event: { m: Measured } };
-const on = (f: (m: Measured, l: CatchLimits) => boolean) => ({ context, event }: Args) => f(event.m, context.limits);
-const hit = (h: Hit) => on((m) => m.hits.has(h));
-const touchedDown = (f: (m: Measured) => boolean) => on((m) => m.hits.has('surface') && f(m));
+type Args = { context: { limits: CatchLimits }; event: FlightEvent };
+/** A guard on what the physics measured this step. */
+const measured = (f: (m: Measured, l: CatchLimits) => boolean) => ({ context, event }: Args) => event.type === 'STEP' && f(event.m, context.limits);
+/**
+ * A guard on a step with no contact. Every contact ends the flight, in airborne's transitions, and XState only
+ * looks at those when no state inside it takes the step.
+ */
+const sensed = (f: (m: Measured) => boolean) => measured((m) => m.hits.size === 0 && f(m));
+const hit = (h: Hit) => measured((m) => m.hits.has(h));
+const touchedDown = (f: (m: Measured) => boolean) => measured((m) => m.hits.has('surface') && f(m));
+const att = (f: (tilt: number, thr: number, spool: number) => boolean) => ({ event }: Args) => event.type === 'ATTITUDE' && f(event.tilt, event.thr, event.spool);
+const tick = (f: (t: GuideTick) => boolean) => ({ event }: Args) => event.type === 'GUIDE' && f(event.tick);
+const starved = stateIn('#flight.airborne.engines.feed.starved');
 
 export const flightMachine = setup({
-  types: { context: {} as { limits: CatchLimits }, events: {} as { type: 'STEP'; m: Measured }, input: {} as { limits: CatchLimits } },
+  types: {
+    context: {} as { limits: CatchLimits; why: string | null },
+    events: {} as FlightEvent,
+    input: {} as { limits: CatchLimits },
+  },
   guards: {
-    // propellant feed: near empty the header tanks can no longer feed all three engines
-    low: on((m) => m.prop < ENGINE_OUT_PROP),
-    dry: on((m) => m.prop <= 0),
-    // arms: close once the pins are over them and just above; hold (never close onto the hull) once level
-    closeArms: on((m) => m.overArms && m.aboveArms > 0.2 && m.aboveArms < 30),
-    holdArms: on((m) => m.overArms && m.aboveArms <= 0.2),
-    leftArms: on((m) => !m.overArms || m.aboveArms >= 30),
-    // outcome, in order of precedence
+    // phase: the flip starts once the engines have spun up; upright below 20°, tipped back into the flip above 60°
+    // (each ending's guard is named after the state it leads to)
+    low: tick((t) => t.low),
+    nearlyUpright: att((tilt) => tilt < 20),
+    tippedOver: att((tilt) => tilt > 60),
+    // the arms: close once the pins are over them and just above; hold (never close onto the hull) once level
+    closeArms: sensed((m) => m.overArms && m.aboveArms > 0.2 && m.aboveArms < 30),
+    holdArms: sensed((m) => m.overArms && m.aboveArms <= 0.2),
+    leftArms: sensed((m) => !m.overArms || m.aboveArms >= 30),
+    // engines: asked for by the throttle, steering once spun up; a starved feed shuts them down whatever the throttle
+    throttleUp: and([not(starved), att((_, thr) => thr > THROTTLE_OFF)]),
+    shutDown: or([starved, att((_, thr) => thr <= THROTTLE_OFF)]),
+    spun: and([not(starved), att((_, thr, spool) => thr > THROTTLE_OFF && spool > SPUN)]),
+    spinningDown: att((_, thr, spool) => thr > THROTTLE_OFF && spool <= SPUN),
+    // near empty the header tanks feed only two engines; dry stops them all
+    fuelLow: sensed((m) => m.prop < ENGINE_OUT_PROP),
+    dry: sensed((m) => m.prop <= 0),
+    // the flight computer gives up on the catch: once given up, never taken back
+    lostToOcean: tick((t) => t.lost?.mode === 'ocean'),
+    lostToClear: tick((t) => t.lost?.mode === 'clear'),
+    // the end, in order of precedence
     mast: hit('mast'),
     carriage: hit('carriage'),
     qdArm: hit('qd-arm'),
     hullArm: hit('hull-arm'),
-    armOpen: on((m, l) => m.hits.has('arm-open') && within(m, l)), // only when nothing else was wrong
-    caught: on((m, l) => m.hits.has('arms') && within(m, l)),
-    armsOverLimit: on((m) => m.hits.has('arms') || m.hits.has('arm-open')),
+    armOpen: measured((m, l) => m.hits.has('arm-open') && within(m, l)), // only when nothing else was wrong
+    caught: measured((m, l) => m.hits.has('arms') && within(m, l)),
+    armsOverLimit: measured((m) => m.hits.has('arms') || m.hits.has('arm-open')),
     mount: hit('mount'),
-    softSplash: touchedDown((m) => m.inOcean && m.descent < 6),
-    hardSplash: touchedDown((m) => m.inOcean),
-    setDown: touchedDown((m) => m.tilt < 10 && m.speed < 4),
+    splashdown: touchedDown((m) => m.inOcean && m.descent < 6),
+    impact: touchedDown((m) => m.inOcean),
+    ground: touchedDown((m) => m.tilt < 10 && m.speed < 4), // set down upright, short of the arms
     surface: hit('surface'),
-    overspeed: on((m) => m.q > BREAKUP_Q),
-    broadside: on((m) => m.qSide > BREAKUP_Q_BROADSIDE),
+    overspeed: measured((m) => m.q > BREAKUP_Q),
+    broadside: measured((m) => m.qSide > BREAKUP_Q_BROADSIDE),
+  },
+  actions: {
+    latch: assign({ why: ({ event }) => (event.type === 'GUIDE' ? event.tick.lost?.why ?? null : null) }),
   },
 }).createMachine({
   id: 'flight',
-  type: 'parallel',
-  context: ({ input }) => input,
+  initial: 'airborne',
+  context: ({ input }) => ({ ...input, why: null }),
+  // (each state lists only the transitions out of it: re-entering a state every step costs a quarter of the sim's speed)
   states: {
-    // the tanks: one engine starves first near empty; dry stops them all (physics also stops at zero)
-    propulsion: {
-      initial: 'nominal',
-      states: {
-        nominal: { on: { STEP: [{ guard: 'dry', target: 'starved' }, { guard: 'low', target: 'engineOut' }] } },
-        engineOut: { on: { STEP: { guard: 'dry', target: 'starved' } } },
-        starved: {},
+    airborne: {
+      type: 'parallel',
+      on: {
+        STEP: [
+          { guard: 'mast', target: 'crash.tower.mast' },
+          { guard: 'carriage', target: 'crash.tower.carriage' },
+          { guard: 'qdArm', target: 'crash.tower.qdArm' },
+          { guard: 'hullArm', target: 'crash.hullArm' },
+          { guard: 'armOpen', target: 'crash.armOpen' },
+          { guard: 'caught', target: 'caught' },
+          { guard: 'armsOverLimit', target: 'crash.armsOverLimit' },
+          { guard: 'mount', target: 'crash.mount' },
+          { guard: 'splashdown', target: 'ocean.splashdown' },
+          { guard: 'impact', target: 'ocean.impact' },
+          { guard: 'ground', target: 'ground' },
+          { guard: 'surface', target: 'crash.surface' },
+          { guard: 'overspeed', target: 'crash.breakup.overspeed' },
+          { guard: 'broadside', target: 'crash.breakup.broadside' },
+        ],
       },
-    },
-    // (transitions only out of the current state: re-entering it every step costs a quarter of the sim's speed)
-    arms: {
-      initial: 'open',
       states: {
-        open: { on: { STEP: [{ guard: 'closeArms', target: 'closing' }, { guard: 'holdArms', target: 'holding' }] } },
-        closing: { on: { STEP: [{ guard: 'holdArms', target: 'holding' }, { guard: 'leftArms', target: 'open' }] } },
-        holding: { on: { STEP: [{ guard: 'closeArms', target: 'closing' }, { guard: 'leftArms', target: 'open' }] } },
-      },
-    },
-    outcome: {
-      initial: 'flying',
-      states: {
-        flying: {
-          on: {
-            STEP: [
-              { guard: 'mast', target: 'crash.tower.mast' },
-              { guard: 'carriage', target: 'crash.tower.carriage' },
-              { guard: 'qdArm', target: 'crash.tower.qdArm' },
-              { guard: 'hullArm', target: 'crash.hullArm' },
-              { guard: 'armOpen', target: 'crash.armOpen' },
-              { guard: 'caught', target: 'caught' },
-              { guard: 'armsOverLimit', target: 'crash.armsOverLimit' },
-              { guard: 'mount', target: 'crash.mount' },
-              { guard: 'softSplash', target: 'ocean.soft' },
-              { guard: 'hardSplash', target: 'ocean.hard' },
-              { guard: 'setDown', target: 'ground' },
-              { guard: 'surface', target: 'crash.surface' },
-              { guard: 'overspeed', target: 'crash.breakup.overspeed' },
-              { guard: 'broadside', target: 'crash.breakup.broadside' },
-            ],
-          },
-        },
-        caught: {},
-        ground: {},
-        ocean: { initial: 'soft', states: { soft: {}, hard: {} } },
-        crash: {
-          initial: 'surface',
+        phase: {
+          initial: 'belly',
           states: {
-            tower: { initial: 'mast', states: { mast: {}, carriage: {}, qdArm: {} } },
-            hullArm: {}, armOpen: {}, armsOverLimit: {}, mount: {}, surface: {},
-            breakup: { initial: 'overspeed', states: { overspeed: {}, broadside: {} } },
+            // belly-flop: gliding, then the flight computer calls for the engines; they spin up and start the flip
+            belly: {
+              initial: 'glide',
+              on: { ATTITUDE: { guard: 'spun', target: 'flip' } },
+              states: { glide: { on: { GUIDE: { guard: 'low', target: 'light' } } }, light: {} },
+            },
+            // the engines swing the Ship upright
+            flip: { on: { ATTITUDE: { guard: 'nearlyUpright', target: 'descend' } } },
+            // upright, down onto the arms
+            descend: {
+              initial: 'approach',
+              on: { ATTITUDE: { guard: 'tippedOver', target: 'flip' } },
+              states: {
+                approach: { on: { STEP: [{ guard: 'closeArms', target: 'closing' }, { guard: 'holdArms', target: 'holding' }] } },
+                closing: { on: { STEP: [{ guard: 'holdArms', target: 'holding' }, { guard: 'leftArms', target: 'approach' }] } },
+                holding: { on: { STEP: [{ guard: 'closeArms', target: 'closing' }, { guard: 'leftArms', target: 'approach' }] } },
+              },
+            },
           },
         },
+        engines: {
+          type: 'parallel',
+          states: {
+            ignition: {
+              initial: 'off',
+              states: {
+                off: { on: { ATTITUDE: [{ guard: 'spun', target: 'lit' }, { guard: 'throttleUp', target: 'spinning' }] } },
+                spinning: { on: { ATTITUDE: [{ guard: 'shutDown', target: 'off' }, { guard: 'spun', target: 'lit' }] } },
+                lit: { on: { ATTITUDE: [{ guard: 'shutDown', target: 'off' }, { guard: 'spinningDown', target: 'spinning' }] } },
+              },
+            },
+            feed: {
+              initial: 'nominal',
+              states: {
+                nominal: { on: { STEP: [{ guard: 'dry', target: 'starved' }, { guard: 'fuelLow', target: 'engineOut' }] } },
+                engineOut: { on: { STEP: { guard: 'dry', target: 'starved' } } },
+                starved: {},
+              },
+            },
+          },
+        },
+        target: {
+          initial: 'tower',
+          states: {
+            tower: {
+              on: {
+                GUIDE: [
+                  { guard: 'lostToOcean', target: 'ocean', actions: 'latch' },
+                  { guard: 'lostToClear', target: 'clear', actions: 'latch' },
+                ],
+              },
+            },
+            ocean: {},
+            clear: {},
+          },
+        },
+      },
+    },
+    caught: { type: 'final' },
+    ground: { type: 'final' },
+    ocean: { initial: 'splashdown', states: { splashdown: { type: 'final' }, impact: { type: 'final' } } },
+    crash: {
+      initial: 'surface',
+      states: {
+        tower: { initial: 'mast', states: { mast: { type: 'final' }, carriage: { type: 'final' }, qdArm: { type: 'final' } } },
+        hullArm: { type: 'final' }, armOpen: { type: 'final' }, armsOverLimit: { type: 'final' }, mount: { type: 'final' }, surface: { type: 'final' },
+        breakup: { initial: 'overspeed', states: { overspeed: { type: 'final' }, broadside: { type: 'final' } } },
       },
     },
   },
