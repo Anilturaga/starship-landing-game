@@ -1,0 +1,6 @@
+frames6/
+draft6/
+out6/
+*.mp4
+*.wav
+__pycache__/

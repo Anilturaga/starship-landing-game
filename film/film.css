@@ -1,0 +1,6 @@
+/* the film's render page: 432×768 CSS px drawn at 2.5× = 1080×1920. Platforms cover the top 88 and bottom 168 CSS px. */
+body { background: #06080a; margin: 0; overflow: hidden; }
+.phone { position: absolute; left: 0; top: 0; width: 432px; overflow: hidden; transform: translateZ(0); background: #06080a; }
+.phone .thumb { position: fixed; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%; z-index: 20; pointer-events: none;
+  background: radial-gradient(circle at 45% 40%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22) 60%, rgba(255, 255, 255, 0.08));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 0 0 1.5px rgba(255, 255, 255, 0.35); }
