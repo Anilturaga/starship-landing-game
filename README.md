@@ -61,5 +61,6 @@ python3 scripts/terrain.py
 | Camera | Cam button, or drag the view | C, 1–5 |
 | Slow motion | Speed button | T |
 | Restart / pause | ☰ | R / Esc |
+| State machines, live | tree button | I |
 
 This is a fan project. It is not affiliated with SpaceX and uses none of its logos or assets.

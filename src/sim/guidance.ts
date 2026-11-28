@@ -35,15 +35,23 @@ export interface Abort {
   mode: 'ocean' | 'clear';
 }
 
+/** The rule of the descent that sets the target descent rate (each can only lower it), in the order applied. */
+export type DescentRule = 'profile' | 'creep' | 'hover' | 'corridor' | 'ocean';
+/** What the flip burn is doing and why (see flipBurn). */
+export type BurnRule = 'climbing' | 'waiting' | 'brake' | 'min';
+/** The rule deciding the cue: in the glide, turning toward the target or stretching or shortening the glide. */
+export type Rule = 'turn' | 'stretch' | 'shorten' | BurnRule | DescentRule;
+
 /** The flight computer's suggestion. null = no cue for that control. */
 export interface Guide {
   phase: Phase;
   stick: { x: number; y: number } | null;
   throttle: number | null;
   abort: Abort | null;
+  rule: Rule | null;
 }
 
-export const createGuide = (): Guide => ({ phase: 'glide', stick: null, throttle: null, abort: null });
+export const createGuide = (): Guide => ({ phase: 'glide', stick: null, throttle: null, abort: null, rule: null });
 
 /** What the computer looks at, predicted LEAD seconds ahead. */
 export interface View {
@@ -126,7 +134,9 @@ function glide(v: View, g: Guide, d: number, dir: Vector3) {
   const heading = deg(Math.atan2((v.A.z * dir.x - v.A.x * dir.z) / l, (v.A.x * dir.x + v.A.z * dir.z) / l));
   const tLeft = Math.max(1, (v.alt - FLIP_ALT) / Math.max(v.vs, 1));
   const need = clamp((d - (g.abort ? 0 : ENTRY)) / tLeft, -15, 40);
-  const pitch = clamp(need * 0.6 + (need - v.vh.dot(dir)) * 0.6, -25, 25);
+  const have = v.vh.dot(dir);
+  const pitch = clamp(need * 0.6 + (need - have) * 0.6, -25, 25);
+  g.rule = Math.abs(heading) > 8 ? 'turn' : need >= have ? 'stretch' : 'shorten';
   return { x: -heading / 35, y: pitch / deg(BELLY_PITCH) };
 }
 
@@ -138,14 +148,17 @@ function descend(v: View, g: Guide, d: number, dir: Vector3) {
   const h = ab ? v.base.y : v.hArm;
   // target descent rate: 2 m/s² braking profile, easing to ~1 m/s for the last metres onto the arms
   let vt = h > 0 ? clamp(Math.min(Math.sqrt(4 * h), 1 + 0.25 * h), 1, 60) : 0;
+  let rule: DescentRule = 'profile';
+  const lower = (c: number, r: DescentRule) => { if (c < vt) { vt = c; rule = r; } };
   // close to the arms, creep down until lined up and steady, as a pilot would
   // in the last 2 m, more than 2 m off centre, it hovers instead (creeping lower would set it down past the
   // limit) until lined up or the tanks are down to the engine-out reserve
   const hover = h <= 2 && d >= 2 && v.mass - DRY_MASS > ENGINE_OUT_PROP;
-  if (!ab && h < 60 && (d > 1.5 || v.vh.length() > 1.2)) vt = Math.min(vt, hover ? 0 : 0.3 + Math.max(0, h - 10) * 0.1);
+  if (!ab && h < 60 && (d > 1.5 || v.vh.length() > 1.2)) lower(hover ? 0 : 0.3 + Math.max(0, h - 10) * 0.1, hover ? 'hover' : 'creep');
   // the hull hangs 40 m below the pins: keep it above the arms until it is in the corridor between them
-  if (!ab && !inCorridor(v.pin) && d < 90) vt = Math.min(vt, h > HULL_BELOW + 7 ? Math.sqrt(2.5 * (h - HULL_BELOW - 7)) : -1);
-  if (toOcean) vt = clamp(Math.min(vt, h / Math.max(1, d / 22)), 2, 60); // slow down to buy time
+  if (!ab && !inCorridor(v.pin) && d < 90) lower(h > HULL_BELOW + 7 ? Math.sqrt(2.5 * (h - HULL_BELOW - 7)) : -1, 'corridor');
+  if (toOcean) { vt = clamp(Math.min(vt, h / Math.max(1, d / 22)), 2, 60); rule = 'ocean'; } // slow down to buy time
+  g.rule = rule;
   const ah = dir.clone().multiplyScalar(clamp(d * 0.18, 0, toOcean ? 28 : ab ? 14 : 7)).sub(v.vh).multiplyScalar(0.35);
   if (over) ah.copy(v.vh).multiplyScalar(-0.4);
   const fwd = new Vector3(v.BZ.x, 0, v.BZ.z).normalize(), side = new Vector3(v.BX.x, 0, v.BX.z).normalize();
@@ -166,9 +179,11 @@ function descend(v: View, g: Guide, d: number, dir: Vector3) {
  * Proved to cut the engines whenever climbing, and to brake only while falling: verification/Guidance.lean.
  */
 export function flipBurn(vs: number, h: number, tilt: number, spun: boolean, lit: boolean): 'off' | 'min' | 'brake' {
-  if (vs < -1 || (!lit && vs < 5)) return 'off';
-  return (vs * vs) / (2 * h) > 3 && spun && tilt < 45 ? 'brake' : 'min';
+  return BURN[burnRule(vs, h, tilt, spun, lit)];
 }
+const BURN = { climbing: 'off', waiting: 'off', brake: 'brake', min: 'min' } as const;
+const burnRule = (vs: number, h: number, tilt: number, spun: boolean, lit: boolean): BurnRule =>
+  vs < -1 ? 'climbing' : !lit && vs < 5 ? 'waiting' : (vs * vs) / (2 * h) > 3 && spun && tilt < 45 ? 'brake' : 'min';
 
 /**
  * The flip cue: turn whichever way raises the nose, from how much the side (`bxY`) and the belly (`bzY`) point up.
@@ -210,8 +225,9 @@ export function steer(v: View, g: Guide) {
     // light the Raptors, then swing the Ship upright
     stick = g.phase === 'flip' ? flipCue(v.BX.y, v.BZ.y) : { x: 0, y: 0 };
     const h = Math.max(1, g.abort ? v.base.y : v.hArm);
-    const burn = flipBurn(v.vs, h, v.tilt, v.spun, v.lit);
+    const rule = burnRule(v.vs, h, v.tilt, v.spun, v.lit), burn = BURN[rule];
     g.throttle = burn === 'off' ? 0 : burn === 'min' ? 0.15 : clamp((((v.vs * v.vs) / (2 * h) + G0) * v.mass) / MAX_THRUST, 0.15, 1);
+    g.rule = rule;
   }
   g.stick = inGate(stick.x, stick.y, GATE);
 }

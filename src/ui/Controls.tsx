@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { CAMERAS, useGame } from '../state/store';
 import { input } from '../state/input';
 import { useTicker } from './useTicker';
-import { GpsFix, List, SpeakerSimpleHigh, SpeakerSimpleSlash, Timer, VideoCamera } from '@phosphor-icons/react';
+import { GpsFix, List, SpeakerSimpleHigh, SpeakerSimpleSlash, Timer, TreeStructure, VideoCamera } from '@phosphor-icons/react';
 import { view } from '../state/view';
 import { audio } from '../audio/audio';
 
@@ -115,6 +115,8 @@ export function Controls() {
   const camera = useGame((s) => s.camera);
   const setCamera = useGame((s) => s.setCamera);
   const openMenu = useGame((s) => s.openMenu);
+  const inspect = useGame((s) => s.inspect);
+  const toggleInspect = useGame((s) => s.toggleInspect);
   return (
     <>
       <Stick c={c} />
@@ -123,10 +125,11 @@ export function Controls() {
       <div className="chips">
         {c.moved && <button className="chip recenter" onClick={() => view.reset()} aria-label="Recenter the camera"><GpsFix size={18} weight="bold" /></button>}
         <button className="chip" onClick={() => setCamera(camera + 1)} aria-label="Next camera"><VideoCamera size={16} /><b>{CAMERAS[camera]}</b></button>
-        <button className="chip" onClick={() => useGame.getState().sim.cycleSpeed()} aria-label="Game speed"><Timer size={16} /><b>{c.speed}</b></button>
-        <button className="chip" onClick={() => audio.setMuted(!audio.muted)} aria-label={c.muted ? 'Sound on' : 'Mute'}>
+        <button className="chip spd" onClick={() => useGame.getState().sim.cycleSpeed()} aria-label="Game speed"><Timer size={16} /><b>{c.speed}</b></button>
+        <button className="chip snd" onClick={() => audio.setMuted(!audio.muted)} aria-label={c.muted ? 'Sound on' : 'Mute'}>
           {c.muted ? <SpeakerSimpleSlash size={16} /> : <SpeakerSimpleHigh size={16} />}
         </button>
+        <button className="chip" onClick={toggleInspect} aria-pressed={inspect} aria-label="State machines"><TreeStructure size={16} weight={inspect ? 'fill' : 'regular'} /></button>
         <button className="chip" onClick={openMenu} aria-label="Menu"><List size={16} weight="bold" /></button>
       </div>
     </>

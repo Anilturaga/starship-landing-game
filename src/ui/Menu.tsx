@@ -43,6 +43,7 @@ export function Menu() {
           <span><kbd>T</kbd> slow motion</span>
           <span><kbd>R</kbd> restart</span>
           <span><kbd>Esc</kbd> pause</span>
+          <span><kbd>I</kbd> state machines</span>
         </div>
       </details>
       <p className="credit">Ground imagery and elevation: USGS The National Map (public domain).</p>

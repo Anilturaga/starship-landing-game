@@ -42,6 +42,9 @@ interface GameState {
   resume: () => void;
   finish: (o: Outcome) => void;
   setCamera: (i: number) => void;
+  /** The state-machine inspector is open. */
+  inspect: boolean;
+  toggleInspect: () => void;
 }
 
 export const useGame = create<GameState>((set, get) => ({
@@ -63,5 +66,7 @@ export const useGame = create<GameState>((set, get) => ({
   resume: () => set(show(next('RESUME'), get().sim)),
   finish: (outcome) => set({ outcome, screen: next('FINISH') }),
   setCamera: (i) => set({ camera: (i + CAMERAS.length) % CAMERAS.length }),
+  inspect: false,
+  toggleInspect: () => set({ inspect: !get().inspect }),
 }));
 

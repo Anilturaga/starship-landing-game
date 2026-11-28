@@ -1,5 +1,5 @@
 import { useGesture } from '@use-gesture/react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { GameScene } from './scene/GameScene';
 import { input, toggleEngines } from './state/input';
 import { useGame } from './state/store';
@@ -8,6 +8,13 @@ import { Controls } from './ui/Controls';
 import { EndCard } from './ui/EndCard';
 import { Hud } from './ui/Hud';
 import { Menu } from './ui/Menu';
+
+/** The state-machine inspector, with its graph libraries, loaded the first time it is opened. */
+function useInspector(open: boolean) {
+  const [C, setC] = useState<ComponentType | null>(null);
+  useEffect(() => { if (open && !C) import('./ui/inspector/Inspector').then((m) => setC(() => m.default)); }, [open, C]);
+  return open ? C : null;
+}
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const HELD = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyX', 'ControlLeft', 'ControlRight'];
@@ -24,6 +31,7 @@ function useKeyboard() {
       else if (/^Digit[1-5]$/.test(e.code)) g.setCamera(+e.code.slice(5) - 1);
       else if (e.code === 'KeyT') g.sim.cycleSpeed();
       else if (e.code === 'KeyR') g.start();
+      else if (e.code === 'KeyI') g.toggleInspect();
     };
     const up = (e: KeyboardEvent) => input.keys.delete(e.code);
     const blur = () => input.keys.clear();
@@ -71,16 +79,22 @@ export default function App() {
   const gestures = useCameraGestures();
   const screen = useGame((s) => s.screen);
   const camera = useGame((s) => s.camera);
+  const inspect = useGame((s) => s.inspect);
+  const Inspector = useInspector(inspect);
   return (
     <>
-      <div className="stage" {...gestures()}>
-        <GameScene />
+      {/* the game fills what the inspector leaves; its fixed-position HUD and controls are placed within it */}
+      <div className={`game${inspect ? ' split' : ''}`}>
+        <div className="stage" {...gestures()}>
+          <GameScene />
+        </div>
+        <div className={`vig${camera === 2 || camera === 3 ? ' on' : ''}`} />
+        <Hud />
+        {(screen === 'flying' || screen === 'ended') && <Controls />}
+        {(screen === 'menu' || screen === 'paused') && <Menu />}
+        {screen === 'ended' && <EndCard />}
       </div>
-      <div className={`vig${camera === 2 || camera === 3 ? ' on' : ''}`} />
-      <Hud />
-      {(screen === 'flying' || screen === 'ended') && <Controls />}
-      {(screen === 'menu' || screen === 'paused') && <Menu />}
-      {screen === 'ended' && <EndCard />}
+      {Inspector && <Inspector />}
     </>
   );
 }
