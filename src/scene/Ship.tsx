@@ -1,8 +1,8 @@
 import { useFrame } from '@react-three/fiber';
 import { useMemo } from 'react';
 import {
-  AdditiveBlending, BackSide, BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, RingGeometry,
-  LatheGeometry, Mesh, MeshStandardMaterial, PointLight, ShaderMaterial, Shape, SpotLight, Sprite, SpriteMaterial, Vector2,
+  AdditiveBlending, BackSide, CircleGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, RingGeometry,
+  CapsuleGeometry, LatheGeometry, Mesh, ShapeGeometry, SphereGeometry, MeshStandardMaterial, PointLight, ShaderMaterial, Shape, SpotLight, Sprite, SpriteMaterial, Vector2,
   type BufferGeometry, type Material,
 } from 'three';
 import { HALF, PIN_HALF, PIN_OFFSET, PIN_REACH, RADIUS as R } from '../sim/constants';
@@ -47,19 +47,40 @@ interface ShipParts {
   light: SpotLight;
 }
 
-function mesh(g: BufferGeometry, m: Material, shadow = true) {
+function mesh(g: BufferGeometry, m: Material | Material[], shadow = true) {
   const o = new Mesh(g, m);
   o.castShadow = shadow;
   o.receiveShadow = true;
   return o;
 }
 
-function flapGeometry(len: number, w: number) {
-  const s = new Shape();
-  s.moveTo(0, 0); s.lineTo(w, len * 0.1); s.lineTo(w, len * 0.72); s.lineTo(0, len); s.closePath();
-  const g = new ExtrudeGeometry(s, { depth: 0.3, bevelEnabled: false });
-  g.translate(0, 0, -0.15);
-  return g;
+/** A flap's outline: hinge along y at x = 0, tapering toward the tip, its corners rounded off. */
+function flapShape(len: number, w: number, inset = 0) {
+  const s = new Shape(), r = 0.35;
+  s.moveTo(inset, inset);
+  s.lineTo(w - r - inset, len * 0.1 + inset); s.quadraticCurveTo(w - inset, len * 0.1 + inset * 0.5, w - inset, len * 0.1 + r);
+  s.lineTo(w - inset, len * 0.72 - r); s.quadraticCurveTo(w - inset, len * 0.72, w - r, len * 0.72 + r * 0.4);
+  s.lineTo(inset, len - inset);
+  s.closePath();
+  return s;
+}
+
+/**
+ * A flap: a bevelled plate, black tiles on its windward (+z, belly) face and sooty steel on the leeward one, with
+ * the hinge fairing (aerocover) left on the hull. Returns the hinge part (it turns) and the fairing (it doesn't).
+ */
+function flap(len: number, w: number, side: number, mats: { tiles: Material; steel: Material; edge: Material }) {
+  const body = mesh(new ExtrudeGeometry(flapShape(len, w), { depth: 0.16, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2 }), [mats.tiles, mats.edge]);
+  body.geometry.translate(0, 0, -0.08);
+  const lee = mesh(new ShapeGeometry(flapShape(len, w, 0.12)), mats.steel);
+  lee.position.z = -0.15;
+  const part = new Group();
+  part.add(body, lee);
+  part.scale.x = side;
+  const cover = mesh(new SphereGeometry(1, 24, 12), mats.steel);
+  cover.scale.set(0.32, len * 0.4, 0.42);
+  cover.position.set(-side * 0.12, len * 0.42, -0.12);
+  return { part, cover };
 }
 
 /** Procedural V3 Ship: steel leeward side, black tiled belly, four flaps, 3 sea-level + 3 vacuum Raptors. */
@@ -69,7 +90,7 @@ function buildShip(): ShipParts {
   const steel = new MeshStandardMaterial({ color: 0xb2b6ba, map: sootTexture(), metalness: 0.6, roughness: 0.5, envMapIntensity: 0.75 });
   const tiles = new MeshStandardMaterial({ map: tileTexture(), metalness: 0.05, roughness: 0.82 });
   const dark = new MeshStandardMaterial({ color: 0x1b1c1f, metalness: 0.15, roughness: 0.8, side: DoubleSide });
-  const pinMat = new MeshStandardMaterial({ color: 0x8d9298, metalness: 0.75, roughness: 0.4 });
+  const pinMat = new MeshStandardMaterial({ color: 0x8d9298, map: sootTexture(), metalness: 0.8, roughness: 0.42 });
 
   // barrel and nose, split so the tiles face body +Z (the belly)
   const barrel = 39;
@@ -102,22 +123,29 @@ function buildShip(): ShipParts {
   rim.position.y = -HALF;
   root.add(liner, dome, rim);
   for (const s of [-1, 1]) {
-    const p = mesh(new BoxGeometry(PIN_REACH - R + 0.6, 2 * PIN_HALF, 1.3), pinMat);
-    p.position.set(s * ((PIN_REACH + R) / 2 - 0.3), PIN_OFFSET, 0);
-    root.add(p);
+    // a catch pin: a rounded steel pin standing out from a doubler plate on the hull
+    const len = PIN_REACH - R + 0.3;
+    const pin = mesh(new CapsuleGeometry(PIN_HALF * 0.8, len - PIN_HALF * 1.6, 6, 20), pinMat);
+    pin.rotation.z = Math.PI / 2;
+    pin.position.set(s * (R - 0.3 + len / 2), PIN_OFFSET, 0);
+    const plate = mesh(new CylinderGeometry(R + 0.06, R + 0.06, 2.2, 24, 1, true, s > 0 ? Math.PI / 2 - 0.22 : -Math.PI / 2 - 0.22, 0.44), pinMat);
+    plate.position.y = PIN_OFFSET;
+    root.add(pin, plate);
   }
 
   // flaps: pivot (taper) -> hinge (deflection) -> mesh, in FLAPS order
-  const fwdGeo = flapGeometry(7.6, 3.3), aftGeo = flapGeometry(12.5, 4.6);
+  const flapTiles = new MeshStandardMaterial({ map: tileTexture(), metalness: 0.05, roughness: 0.82 });
+  flapTiles.map!.repeat.set(0.12, 0.12);
+  const flapMats = { tiles: flapTiles, steel: new MeshStandardMaterial({ color: 0x9a9da1, map: sootTexture(), metalness: 0.6, roughness: 0.55, side: BackSide }), edge: dark };
+  const coverMats = { ...flapMats, steel };
   const flaps = FLAPS.map(({ side, fwd }) => {
     const pivot = new Group();
     if (fwd) { pivot.position.set(side * 3.95, 14.2, -1.3); pivot.rotation.z = -side * 0.16; }
     else pivot.position.set(side * R, -25.6, -0.6);
     const hinge = new Group();
-    const m = mesh(fwd ? fwdGeo : aftGeo, dark);
-    m.scale.x = side;
-    hinge.add(m);
-    pivot.add(hinge);
+    const { part } = flap(fwd ? 7.6 : 12.5, fwd ? 3.3 : 4.6, side, flapMats);
+    hinge.add(part);
+    pivot.add(hinge, flap(fwd ? 7.6 : 12.5, fwd ? 3.3 : 4.6, side, coverMats).cover);
     root.add(pivot);
     return hinge;
   });

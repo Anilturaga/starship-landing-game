@@ -1,6 +1,6 @@
 import { useFrame } from '@react-three/fiber';
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { BoxGeometry, Group, InstancedMesh, MeshStandardMaterial, Object3D, Vector3, type Material } from 'three';
+import { BoxGeometry, Color, Group, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Vector3, type Material } from 'three';
 import { ARM_REACH, ARM_Y, ARMS, CATCH, TOWER } from '../sim/constants';
 import { useGame } from '../state/store';
 import { Glows } from './Effects';
@@ -15,7 +15,11 @@ import { Glows } from './Effects';
 const steel = new MeshStandardMaterial({ color: 0x6d7379, metalness: 0.7, roughness: 0.62 }); // weathered, dulled by exhaust
 const black = new MeshStandardMaterial({ color: 0x26282b, metalness: 0.5, roughness: 0.55 });
 const core = new MeshStandardMaterial({ color: 0x4a4e53, metalness: 0.4, roughness: 0.7 });
-const rail = new MeshStandardMaterial({ color: 0xd8dadc, metalness: 0.8, roughness: 0.3 });
+const rail = new MeshStandardMaterial({ color: 0x7f8388, metalness: 0.85, roughness: 0.42 });
+const deck = new MeshStandardMaterial({ color: 0x34373b, metalness: 0.5, roughness: 0.6 });
+const housing = new MeshStandardMaterial({ color: 0x2b2d30, metalness: 0.6, roughness: 0.5 });
+const lens = new MeshBasicMaterial({ color: new Color(1, 0.9, 0.74).multiplyScalar(2.2), toneMapped: false });
+const redLens = new MeshBasicMaterial({ color: new Color(1, 0.1, 0.05).multiplyScalar(2), toneMapped: false });
 const concrete = new MeshStandardMaterial({ color: 0xa29f98, roughness: 0.92 });
 
 /** [ax, ay, az, bx, by, bz, thickness] */
@@ -87,7 +91,12 @@ function armBeams(side: number): Beam[] {
       out.push([x, top, z, x, bottomAt(x), z, 0.32], [x, top, z, xn, bottomAt(xn), z, 0.28]);
     }
   }
-  for (let x = x0; x < x1; x += 3.2) out.push([x, top, zc - 0.7, x, top, zc + 0.7, 0.3]);
+  for (let x = x0; x < x1 - 2.5; x += 3.2) {
+    const xn = Math.min(x + 3.2, x1 - 2), b = bottomAt(x), bn = bottomAt(xn);
+    out.push([x, top, zc - 0.7, x, top, zc + 0.7, 0.3], [x, b, zc - 0.7, x, b, zc + 0.7, 0.26]); // top and bottom cross members
+    out.push([x, b, zc - 0.7, xn, bn, zc + 0.7, 0.2], [x, top, zc + 0.7, xn, top, zc - 0.7, 0.2]); // plan bracing
+    for (const dz of [-0.7, 0.7]) out.push([x, bottomAt(x), zc + dz, xn, top, zc + dz, 0.22]); // the other diagonal: a Warren web
+  }
   out.push([x1, top, zc - 0.7, x1 - 2, bottomAt(x1 - 2), zc, 0.6]); // tip
   return out;
 }
@@ -117,20 +126,51 @@ function qdBeams(): Beam[] {
   return out;
 }
 
-/** One chopstick, sliding with the simulation's arms. */
+/**
+ * One chopstick. Like the real arms it swings on a hinge at the carriage; it is turned so that its inner face, at
+ * the catch point, is where the simulation's arm face is.
+ */
+const HINGE_Z = 7;
 function Arm({ side }: { side: number }) {
   const ref = useRef<Group>(null);
   const beams = useMemo(() => armBeams(side), [side]);
   const lights = useMemo(() => armLights(side), [side]);
-  useFrame(() => { ref.current!.position.z = useGame.getState().sim.world.arms.face[side > 0 ? 1 : 0]; });
+  const { x0, x1 } = ARM_REACH, len = x1 - x0, zc = side * (ARMS.depth / 2);
+  useFrame(() => {
+    const face = Math.abs(useGame.getState().sim.world.arms.face[side > 0 ? 1 : 0]);
+    ref.current!.rotation.y = -side * Math.atan((face - HINGE_Z) / (CATCH.x - x0));
+  });
   return (
-    <group ref={ref}>
-      <Beams beams={beams} material={black} />
-      <Glows lights={lights} />
-      <mesh material={rail} position={[CATCH.x, ARM_Y + 0.1, side * ARMS.depth / 2]} castShadow>
-        <boxGeometry args={[7, 0.4, 2]} />
-      </mesh>
+    <group ref={ref} position={[x0, 0, side * HINGE_Z]}>
+      <group position={[-x0, 0, 0]}>
+        <Beams beams={beams} material={black} />
+        <Fixtures lights={lights} />
+        {/* the deck, the catch rail the pins land on (worn bright where they slide), and the damper carriage */}
+        <mesh material={deck} position={[x0 + len / 2, ARM_Y - 0.15, zc]} castShadow receiveShadow><boxGeometry args={[len, 0.25, 1.9]} /></mesh>
+        <mesh material={rail} position={[x0 + len * 0.55, ARM_Y + 0.1, side * 0.35]} castShadow><boxGeometry args={[len * 0.7, 0.3, 0.55]} /></mesh>
+        <mesh material={deck} position={[CATCH.x, ARM_Y + 0.35, side * 1.2]} castShadow><boxGeometry args={[3.2, 0.6, 1.2]} /></mesh>
+        {[-1, 1].map((k) => (
+          <mesh key={k} material={rail} position={[CATCH.x + k * 1.1, ARM_Y + 0.45, side * 0.55]} rotation={[Math.PI / 2, 0, 0]} castShadow><cylinderGeometry args={[0.14, 0.14, 0.6, 12]} /></mesh>
+        ))}
+      </group>
     </group>
+  );
+}
+
+type Light = { p: [number, number, number]; c: [number, number, number]; size: number; blink?: number };
+/** Each light as a fixture (a small housing with its lit lens) and a tight glow round the lens. */
+function Fixtures({ lights }: { lights: Light[] }) {
+  return (
+    <>
+      {lights.map((l, i) => (
+        <group key={i} position={l.p}>
+          <mesh material={housing}><boxGeometry args={[0.55, 0.4, 0.4]} /></mesh>
+          {!l.blink && <mesh material={lens} position={[0, -0.2, 0]}><boxGeometry args={[0.46, 0.06, 0.32]} /></mesh>}
+          {l.blink && <mesh material={redLens} position={[0, 0.3, 0]}><sphereGeometry args={[0.16, 10, 8]} /></mesh>}
+        </group>
+      ))}
+      <Glows lights={lights} />
+    </>
   );
 }
 
@@ -138,14 +178,14 @@ const WORK: [number, number, number] = [1, 0.88, 0.7], BEACON: [number, number, 
 /** Work lights up the tower's corners, beacons on the top and the lightning mast. */
 function towerLights() {
   const { x: cx, width: w, height: H } = TOWER, h = w / 2 + 0.3;
-  const out: { p: [number, number, number]; c: [number, number, number]; size: number; blink?: number }[] = [];
-  for (let y = 12; y < H; y += 13.5) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if ((y / 13.5 + sx + sz) % 2 < 1.5) out.push({ p: [cx + sx * h, y, sz * h], c: WORK, size: 0.9 });
-  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) out.push({ p: [cx + sx * (w * 0.6), H + 1.4, sz * (w * 0.6)], c: BEACON, size: 1.4, blink: 1.6 });
-  out.push({ p: [cx - 2, H + 5.4, -2], c: BEACON, size: 1.8, blink: 1.6 });
+  const out: Light[] = [];
+  for (let y = 12; y < H; y += 13.5) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if ((y / 13.5 + sx + sz) % 2 < 1.5) out.push({ p: [cx + sx * h, y, sz * h], c: WORK, size: 0.75 });
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) out.push({ p: [cx + sx * (w * 0.6), H + 1.4, sz * (w * 0.6)], c: BEACON, size: 0.9, blink: 1.6 });
+  out.push({ p: [cx - 2, H + 5.4, -2], c: BEACON, size: 1.0, blink: 1.6 });
   return out;
 }
 /** Floodlights along a chopstick, looking down the catch. */
-const armLights = (side: number) => [6, 12, 18, 23].map((x) => ({ p: [x, ARM_Y + 1.6, side * (ARMS.depth + 0.4)] as [number, number, number], c: WORK, size: 1.3 }));
+const armLights = (side: number) => [6, 12, 18, 23].map((x) => ({ p: [x, ARM_Y + 1.6, side * (ARMS.depth + 0.4)] as [number, number, number], c: WORK, size: 0.85 }));
 
 export function CatchTower() {
   const t = useMemo(towerBeams, []);
@@ -155,7 +195,7 @@ export function CatchTower() {
   return (
     <group>
       <Beams beams={t} material={steel} />
-      <Glows lights={lights} />
+      <Fixtures lights={lights} />
       <Beams beams={arms} material={black} />
       <mesh material={core} position={[cx, H / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[w * 0.32, H - 2, w * 0.32]} />
