@@ -14,6 +14,7 @@ import { World } from '../src/scene/World';
 import { useGame } from '../src/state/store';
 import Inspector from '../src/ui/inspector/Inspector';
 import { Hud } from '../src/ui/Hud';
+import { EndCard } from '../src/ui/EndCard';
 import { Controls as GameControls } from '../src/ui/Controls';
 import { CameraRig } from '../src/scene/CameraRig';
 import { view } from '../src/state/view';
@@ -143,6 +144,8 @@ export interface Spec {
   /** The game's own chase camera instead of a film camera. */
   rig?: boolean; cam?: Cam; u?: number;
   thumbs?: Hands | null;
+  /** The game's end card over the scene, as the flight ends. */
+  end?: boolean;
 }
 /** Thumbs on the controls; the right one can travel to the statechart button (chip 0..1) and press it. */
 interface Hands { stick: boolean; thr: boolean; chip?: number; press?: number }
@@ -190,6 +193,7 @@ function Page() {
         </div>
         {spec?.ui && <Hud />}
         {spec?.ui && <GameControls />}
+        {spec?.end && <EndCard />}
       </div>
       {insp && <Inspector />}
       {spec?.thumbs && <Thumbs on={spec.thumbs} />}
@@ -232,6 +236,7 @@ const film = {
     seek(spec.t);
     camState.cam = spec.cam ?? null;
     camState.u = spec.u ?? 0;
+    useGame.setState({ outcome: spec.end ? flight!.sim.outcome : null });
     flushSync(() => setSpec(spec));
     advance(spec.clock);
     return { t: flight!.sim.ship.t, outcome: flight!.sim.outcome?.cause ?? null };

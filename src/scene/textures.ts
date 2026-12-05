@@ -206,3 +206,37 @@ export const concreteTexture = (wm: number, hm: number, mx: number, mz: number) 
     for (let i = 6; i < wm; i += 6) { x.beginPath(); x.moveTo(i * k, 0); x.lineTo(i * k, h); x.stroke(); }
     for (let j = 6; j < hm; j += 6) { x.beginPath(); x.moveTo(0, j * k); x.lineTo(w, j * k); x.stroke(); }
   }, { srgb: true });
+
+/** A regeneratively cooled nozzle: fine coolant tubes down the bell, heat tint (straw to blue-violet) near the throat,
+ * soot toward the exit; the canvas's bottom is the throat. `ext` (0..1): from there on a smooth, uncooled extension. */
+export const nozzleTexture = (ext = 1) =>
+  canvasTexture(512, 256, (x, w, h) => {
+    const g = x.createLinearGradient(0, h, 0, 0);
+    g.addColorStop(0, '#3d3a3c'); g.addColorStop(0.08, '#6a5a44'); g.addColorStop(0.2, '#4a4560');
+    g.addColorStop(0.45, '#5b5550'); g.addColorStop(1, '#3a3532');
+    x.fillStyle = g;
+    x.fillRect(0, 0, w, h);
+    const top = h * (1 - ext);
+    for (let i = 0; i < 160; i++) {
+      const u = (i / 160) * w;
+      x.fillStyle = 'rgba(0,0,0,0.35)';
+      x.fillRect(u, top, 1.2, h - top);
+      x.fillStyle = 'rgba(255,240,220,0.07)';
+      x.fillRect(u + 1.4, top, 0.8, h - top);
+    }
+    if (ext < 1) { x.fillStyle = '#2b2a2c'; x.fillRect(0, 0, w, top); x.fillStyle = 'rgba(0,0,0,0.6)'; x.fillRect(0, top - 3, w, 4); }
+    for (let i = 0; i < 40; i++) { // soot streaks from the exit
+      x.fillStyle = `rgba(10,8,8,${0.08 + Math.random() * 0.12})`;
+      x.fillRect(Math.random() * w, 0, 2 + Math.random() * 10, h * (0.2 + Math.random() * 0.5));
+    }
+  }, { srgb: true });
+
+/** The inside of the skirt: stringers and ring frames over grey insulation blanket. */
+export const bayTexture = () =>
+  canvasTexture(512, 128, (x, w, h) => {
+    x.fillStyle = '#56585b';
+    x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 300; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.05)`; x.fillRect(Math.random() * w, Math.random() * h, 8 + Math.random() * 30, 4 + Math.random() * 14); }
+    for (let i = 0; i < 48; i++) { x.fillStyle = '#2c2d30'; x.fillRect((i / 48) * w, 0, 3, h); x.fillStyle = 'rgba(255,255,255,0.12)'; x.fillRect((i / 48) * w + 3, 0, 1, h); }
+    for (const y of [0.18, 0.62]) { x.fillStyle = '#26272a'; x.fillRect(0, y * h, w, 6); }
+  }, { srgb: true });

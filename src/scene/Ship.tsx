@@ -2,14 +2,15 @@ import { useFrame } from '@react-three/fiber';
 import { useMemo } from 'react';
 import {
   AdditiveBlending, BackSide, BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, RingGeometry,
-  LatheGeometry, Mesh, MeshStandardMaterial, PointLight, ShaderMaterial, Shape, Sprite, SpriteMaterial, Vector2,
+  LatheGeometry, Mesh, MeshStandardMaterial, PointLight, ShaderMaterial, Shape, SpotLight, Sprite, SpriteMaterial, Vector2,
   type BufferGeometry, type Material,
 } from 'three';
 import { HALF, PIN_HALF, PIN_OFFSET, PIN_REACH, RADIUS as R } from '../sim/constants';
 import { airDensity, FLAPS } from '../sim/physics';
 import { useGame } from '../state/store';
 import { LIGHT_AT } from './Effects';
-import { glowTexture, sootTexture, tileTexture } from './textures';
+import { raptor, nozzleMaterials } from './raptor';
+import { bayTexture, glowTexture, sootTexture, tileTexture } from './textures';
 
 const D2R = Math.PI / 180;
 
@@ -43,7 +44,7 @@ interface ShipParts {
   root: Group;
   flaps: Group[];
   engines: { g: Group; mat: ShaderMaterial; plume: Mesh; glow: Sprite }[];
-  light: PointLight;
+  light: SpotLight;
 }
 
 function mesh(g: BufferGeometry, m: Material, shadow = true) {
@@ -51,15 +52,6 @@ function mesh(g: BufferGeometry, m: Material, shadow = true) {
   o.castShadow = shadow;
   o.receiveShadow = true;
   return o;
-}
-
-function bell(exitRadius: number, len: number) {
-  const p: Vector2[] = [];
-  for (let i = 0; i <= 16; i++) {
-    const t = i / 16;
-    p.push(new Vector2(exitRadius * (0.3 + 0.7 * t ** 0.7), -t * len));
-  }
-  return new LatheGeometry(p, 28);
 }
 
 function flapGeometry(len: number, w: number) {
@@ -78,7 +70,6 @@ function buildShip(): ShipParts {
   const tiles = new MeshStandardMaterial({ map: tileTexture(), metalness: 0.05, roughness: 0.82 });
   const dark = new MeshStandardMaterial({ color: 0x1b1c1f, metalness: 0.15, roughness: 0.8, side: DoubleSide });
   const pinMat = new MeshStandardMaterial({ color: 0x8d9298, metalness: 0.75, roughness: 0.4 });
-  const bellMat = new MeshStandardMaterial({ color: 0x6b625a, metalness: 0.9, roughness: 0.38, side: DoubleSide });
 
   // barrel and nose, split so the tiles face body +Z (the belly)
   const barrel = 39;
@@ -98,8 +89,9 @@ function buildShip(): ShipParts {
   // Engine bay, kept well inside the skin: parts within a few cm of the hull, seen edge-on,
   // poke through it as flickering dark dots (depth interpolation error on grazing triangles).
   const BAY = R - 0.5;
-  const bayMat = new MeshStandardMaterial({ color: 0x2a2b2e, metalness: 0.6, roughness: 0.6, side: BackSide });
+  const bayMat = new MeshStandardMaterial({ metalness: 0.3, roughness: 0.75, side: BackSide });
   const liner = mesh(new CylinderGeometry(BAY, BAY, 5.2, 48, 1, true), bayMat, false);
+  bayMat.map = bayTexture();
   liner.position.y = -HALF + 2.6;
   const facing = new MeshStandardMaterial({ color: 0x1b1c1f, metalness: 0.15, roughness: 0.8 });
   const dome = mesh(new CircleGeometry(BAY, 48), facing, false); // faces down, into the bay
@@ -130,15 +122,14 @@ function buildShip(): ShipParts {
     return hinge;
   });
 
-  // engines
+  // engines: three sea-level Raptors in the middle, three vacuum Raptors round them
   const glow = glowTexture();
+  const slBell = nozzleMaterials(false), vacBell = nozzleMaterials(true);
   const engines = [0, 1, 2].map((i) => {
     const a = (60 + i * 120) * D2R;
-    const g = new Group();
+    const g = raptor(0.66, 1.75, slBell, 2.6, 11 + i);
     g.position.set(Math.cos(a) * 1.4, -23.4, Math.sin(a) * 1.4);
-    const head = mesh(new CylinderGeometry(0.42, 0.5, 1.1, 12), dark);
-    head.position.y = 0.55;
-    g.add(head, mesh(bell(0.66, 1.75), bellMat));
+    g.rotation.y = -a;
     const mat = new ShaderMaterial({ uniforms: { k: { value: 0 }, t: { value: 0 } }, vertexShader: plumeVS, fragmentShader: plumeFS, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
     const pg = new CylinderGeometry(0.62, 0.22, 1, 20, 1, true);
     pg.translate(0, -0.5, 0);
@@ -153,16 +144,20 @@ function buildShip(): ShipParts {
   });
   for (let i = 0; i < 3; i++) {
     const a = i * 120 * D2R;
-    const g = new Group();
+    const g = raptor(1.12, 2.75, vacBell, 2.2, 23 + i);
     g.position.set(Math.cos(a) * 3.15, -23, Math.sin(a) * 3.15);
-    const head = mesh(new CylinderGeometry(0.5, 0.55, 1, 12), dark);
-    head.position.y = 0.5;
-    g.add(head, mesh(bell(1.12, 2.75), bellMat));
+    g.rotation.y = -a;
     root.add(g);
   }
-  const light = new PointLight(0xffa6d8, 0, 160, 2);
-  light.position.y = -30;
-  root.add(light);
+  // the plumes light what is below and beside them, not the inside of the skirt above
+  const light = new SpotLight(0xffa6d8, 0, 220, 1.25, 0.7, 2);
+  light.position.y = -27;
+  light.target.position.y = -200;
+  // and some of it comes back up into the bay, off the plumes and whatever is below
+  const fill = new PointLight(0xffb48c, 0, 9, 1.5);
+  fill.position.y = -24.5;
+  root.add(light, light.target, fill);
+  light.userData.fill = fill;
   return { root, flaps, engines, light };
 }
 
@@ -201,8 +196,10 @@ export function Ship() {
       e.plume.visible = k > 0;
       (e.glow.material as SpriteMaterial).opacity = Math.min(1, k * 0.9 + flash * 1.4);
       e.glow.scale.setScalar(5 + 4 * s.perEngine + 9 * flash);
+      (e.g.userData.glow as MeshStandardMaterial).emissiveIntensity = 2.5 * k + 4 * flash;
     });
     light.intensity = burning ? s.spool * s.engines * 9000 : 0;
+    (light.userData.fill as PointLight).intensity = burning ? s.spool * (20 + 10 * s.engines) : 0;
 
     // explosion or splash when the flight ends badly
     const lost = out && out.kind !== 'caught' && out.kind !== 'ground';
