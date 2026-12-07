@@ -13,6 +13,9 @@ import { raptor, nozzleMaterials } from './raptor';
 import { bayTexture, glowTexture, sootTexture, tileTexture } from './textures';
 
 const D2R = Math.PI / 180;
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+/** How far a Raptor gimbals, and how fast its actuators swing it. */
+const GIMBAL_MAX = 15 * D2R, GIMBAL_RATE = 20 * D2R;
 
 const plumeVS = /* glsl */ `
 #include <common>
@@ -195,8 +198,9 @@ export function Ship() {
   const boomLight = useMemo(() => new PointLight(0xff8a3c, 0, 600, 2), []);
   const boomState = useMemo(() => ({ t: -1, sim: null as unknown }), []);
   const lit = useMemo(() => ({ at: [-1, -1, -1] }), []);
+  const gim = useMemo(() => ({ x: 0, z: 0 }), []);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, dt) => {
     const sim = useGame.getState().sim;
     const s = sim.ship;
     const { root, flaps, engines, light } = parts;
@@ -207,10 +211,15 @@ export function Ship() {
     const out = sim.outcome;
     const burning = s.spool > 0 && !out;
     const rho = airDensity(s.pos.y);
+    // the engines steer as real ones do: within their gimbal range, at the rate their actuators can drive them
+    // (the sim's angle swings wide while thrust is still building, which is no angle an engine could reach)
+    const slew = GIMBAL_RATE * Math.min(dt, 0.1);
+    gim.x += clamp(clamp(s.gimbal.x, -GIMBAL_MAX, GIMBAL_MAX) - gim.x, -slew, slew);
+    gim.z += clamp(clamp(s.gimbal.z, -GIMBAL_MAX, GIMBAL_MAX) - gim.z, -slew, slew);
     engines.forEach((e, i) => {
-      // the engines steer visibly: the commanded gimbal, a little larger than life, and their own shudder
-      const shake = burning ? 0.012 * s.spool : 0;
-      e.g.rotation.set(1.6 * s.gimbal.x + shake * Math.sin(clock.elapsedTime * 37 + i * 2.1), 0, 1.6 * s.gimbal.z + shake * Math.sin(clock.elapsedTime * 29 + i * 1.3));
+      // and a slight shudder of their own while they burn
+      const shake = burning ? 0.003 * s.spool : 0;
+      e.g.rotation.set(gim.x + shake * Math.sin(clock.elapsedTime * 37 + i * 2.1), 0, gim.z + shake * Math.sin(clock.elapsedTime * 29 + i * 1.3));
       // they light one after another, each with a flash at the nozzle
       const on = burning && i < s.engines ? Math.min(1, Math.max(0, (s.spool - LIGHT_AT[i]) / 0.5)) : 0;
       if (on > 0 && lit.at[i] < 0) lit.at[i] = clock.elapsedTime;
