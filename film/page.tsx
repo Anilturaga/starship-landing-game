@@ -201,13 +201,34 @@ function Page() {
   );
 }
 
+// the Ship's pose one physics step back, so a frame between two steps can show the Ship where it was at that time
+const before = { t: -1, pos: new Vector3(), q: new Quaternion() };
 function seek(t: number) {
   if (!flight || t < flight.sim.ship.t - 0.02) {
     flight?.sim.dispose();
     flight = createFlight(slipUsed);
     useGame.setState({ sim: flight.sim, screen: 'flying' });
+    before.t = -1;
   }
-  while (!flight.sim.outcome && flight.sim.ship.t < t - 1e-6) flight.step();
+  while (!flight.sim.outcome && flight.sim.ship.t < t - 1e-6) {
+    const s = flight.sim.ship;
+    before.t = s.t; before.pos.copy(s.pos); before.q.copy(s.q);
+    flight.step();
+  }
+}
+
+/**
+ * Draw with the Ship's pose at exactly t: between the step before and the step after, not snapped to the step after.
+ * The physics steps at 120 Hz; frames at other times (motion-blur sub-frames, slow motion) otherwise jitter.
+ */
+function atTime(t: number, draw: () => void) {
+  const s = flight!.sim.ship;
+  const span = s.t - before.t, a = (t - before.t) / span;
+  if (before.t < 0 || flight!.sim.outcome || !(span > 0) || a >= 1 - 1e-6 || a < 0) return draw();
+  const pos = s.pos.clone(), q = s.q.clone();
+  s.pos.lerpVectors(before.pos, pos, a);
+  s.q.slerpQuaternions(before.q, q, a);
+  try { draw(); } finally { s.pos.copy(pos); s.q.copy(q); }
 }
 
 const film = {
@@ -237,8 +258,10 @@ const film = {
     camState.cam = spec.cam ?? null;
     camState.u = spec.u ?? 0;
     useGame.setState({ outcome: spec.end ? flight!.sim.outcome : null });
-    flushSync(() => setSpec(spec));
-    advance(spec.clock);
+    atTime(spec.t, () => {
+      flushSync(() => setSpec(spec));
+      advance(spec.clock);
+    });
     return { t: flight!.sim.ship.t, outcome: flight!.sim.outcome?.cause ?? null };
   },
 };
