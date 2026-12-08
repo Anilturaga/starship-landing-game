@@ -37,7 +37,7 @@ interface GameState {
   camera: number;
   outcome: Outcome | null;
   start: (mode?: ModeId) => void;
-  /** Pauses a flight under the menu, or after one, goes back to the menu. */
+  /** Pauses a flight; from the pause menu or after a flight, goes back to the main menu. */
   openMenu: () => void;
   resume: () => void;
   finish: (o: Outcome) => void;

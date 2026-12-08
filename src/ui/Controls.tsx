@@ -4,6 +4,7 @@ import { input } from '../state/input';
 import { useTicker } from './useTicker';
 import { GpsFix, List, SpeakerSimpleHigh, SpeakerSimpleSlash, Timer, TreeStructure, VideoCamera } from '@phosphor-icons/react';
 import { view } from '../state/view';
+import { tap } from './tap';
 import { audio } from '../audio/audio';
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -123,14 +124,14 @@ export function Controls() {
       <Scope c={c} />
       <Throttle c={c} />
       <div className="chips">
-        {c.moved && <button className="chip recenter" onClick={() => view.reset()} aria-label="Recenter the camera"><GpsFix size={18} weight="bold" /></button>}
-        <button className="chip" onClick={() => setCamera(camera + 1)} aria-label="Next camera"><VideoCamera size={16} /><b>{CAMERAS[camera]}</b></button>
-        <button className="chip spd" onClick={() => useGame.getState().sim.cycleSpeed()} aria-label="Game speed"><Timer size={16} /><b>{c.speed}</b></button>
-        <button className="chip snd" onClick={() => audio.setMuted(!audio.muted)} aria-label={c.muted ? 'Sound on' : 'Mute'}>
+        {c.moved && <button className="chip recenter" {...tap(() => view.reset())} aria-label="Recenter the camera"><GpsFix size={18} weight="bold" /></button>}
+        <button className="chip" {...tap(() => setCamera(camera + 1))} aria-label="Next camera"><VideoCamera size={16} /><b>{CAMERAS[camera]}</b></button>
+        <button className="chip spd" {...tap(() => useGame.getState().sim.cycleSpeed())} aria-label="Game speed"><Timer size={16} /><b>{c.speed}</b></button>
+        <button className="chip snd" {...tap(() => audio.setMuted(!audio.muted))} aria-label={c.muted ? 'Sound on' : 'Mute'}>
           {c.muted ? <SpeakerSimpleSlash size={16} /> : <SpeakerSimpleHigh size={16} />}
         </button>
-        <button className="chip" onClick={toggleInspect} aria-pressed={inspect} aria-label="State machines"><TreeStructure size={16} weight={inspect ? 'fill' : 'regular'} /></button>
-        <button className="chip" onClick={openMenu} aria-label="Menu"><List size={16} weight="bold" /></button>
+        <button className="chip" {...tap(toggleInspect)} aria-pressed={inspect} aria-label="State machines"><TreeStructure size={16} weight={inspect ? 'fill' : 'regular'} /></button>
+        <button className="chip" {...tap(openMenu)} aria-label="Menu"><List size={16} weight="bold" /></button>
       </div>
     </>
   );

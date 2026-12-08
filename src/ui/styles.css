@@ -136,16 +136,12 @@ button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 }
 .card h1 { margin: 0; font-family: var(--fc); font-weight: 600; font-size: 30px; letter-spacing: 0.12em; text-transform: uppercase; line-height: 1.05; }
 .card p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--dim); }
-.card ul { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; line-height: 1.55; color: var(--dim); }
-.card ul b { color: var(--fg); font-weight: 500; }
 .modes { display: flex; flex-direction: column; gap: 8px; }
 .mode { text-align: left; border: 1px solid var(--line); background: transparent; color: var(--fg); padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
 .mode b { font-family: var(--fc); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; font-size: 16px; }
 .mode span { font-size: 13px; color: var(--dim); line-height: 1.4; }
 .mode:hover, .mode[aria-pressed='true'] { border-color: var(--fg); background: rgba(255, 255, 255, 0.08); }
-details.how summary { cursor: pointer; font-size: 13px; color: var(--dim); }
 .credit { font-size: 11px; color: var(--dim); margin: 10px 0 0; }
-.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.8; }
 kbd { font-family: var(--f); font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; color: var(--fg); }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
 .stats div { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 6px; }
@@ -153,6 +149,10 @@ kbd { font-family: var(--f); font-size: 11px; border: 1px solid var(--line); bor
 .stats b { font-weight: 500; font-size: 18px; font-variant-numeric: tabular-nums; }
 .stats b.ok { color: var(--ok); } .stats b.bad { color: var(--bad); }
 .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.stack .go { justify-content: center; padding: 14px 22px; }
+.card.pause { max-width: 340px; }
+.mode, .go, .chip { touch-action: manipulation; }
 .go { font-family: var(--fc); font-weight: 600; font-size: 14px; letter-spacing: 0.2em; background: var(--fg); color: #000; border: 0; padding: 11px 22px; cursor: pointer; text-transform: uppercase; }
 .go.alt { background: transparent; color: var(--fg); border: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { .abortb, .chip.recenter { animation: none; } .vig, .ghost, .tghost, .scope .sg { transition: none; } .shipg.crit .liq { animation: none; } }

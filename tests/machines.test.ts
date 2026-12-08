@@ -120,5 +120,11 @@ describe('screen machine', () => {
     }
     expect(seen).toEqual(['menu', 'menu', 'flying', 'ended', 'flying', 'paused', 'flying', 'ended', 'menu']);
   });
+
+  it('leaves a paused flight for the main menu', () => {
+    const a = createActor(screenMachine).start();
+    for (const type of ['START', 'MENU', 'MENU'] as const) a.send({ type });
+    expect(a.getSnapshot().value).toBe('menu');
+  });
 });
 

@@ -1,4 +1,5 @@
 import { ArrowCounterClockwise, SlidersHorizontal } from '@phosphor-icons/react';
+import { tap } from './tap';
 import { useGame } from '../state/store';
 
 const TITLES = { caught: 'Landed', ground: 'Landed off target', ocean: 'Aborted to ocean', crash: 'Vehicle lost' } as const;
@@ -30,10 +31,10 @@ export function EndCard() {
         <Stat label="Flight time" value={`${o.time.toFixed(1)} s`} />
       </div>
       <div className="btns">
-        <button className="go" onClick={() => start()}>
+        <button className="go" {...tap(() => start())}>
           <ArrowCounterClockwise weight="bold" /> Fly again
         </button>
-        <button className="go alt" onClick={openMenu}>
+        <button className="go alt" {...tap(openMenu)}>
           <SlidersHorizontal weight="bold" /> Change mode
         </button>
       </div>
