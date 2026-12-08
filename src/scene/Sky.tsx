@@ -33,18 +33,17 @@ ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
   ${HAZE}
 #endif`;
 /**
- * Haze thickest near the ground and thinning with height (scale height HAZE_H): the optical depth along the view
- * ray through an exponential atmosphere, so low distant ground fades into the horizon while the sky above a high
- * camera stays clear. The fog density is the haze's extinction (per metre) at sea level.
+ * Haze that thickens with distance (exponential-squared), coloured by the view direction. A haze thinning with
+ * height (the optical depth through an exponential atmosphere) looked better on desktop, but on some phone GPUs
+ * (Samsung Xclipse) it turned all the ground into haze, so the game keeps this simpler form.
  */
-const HAZE_H = 1000;
-/** The haze's extinction at sea level, per metre: a third of the light from 6 km of low ground is lost. */
 export const HAZE_DENSITY = 0.00012;
-ShaderChunk.fog_fragment = `#if defined(USE_FOG) && defined(FOG_EXP2)
-  float fogL = length(vFogDir), fogDy = vFogDir.y / max(fogL, 1e-3);
-  float fogK = fogL * fogDy / ${HAZE_H.toFixed(1)};
-  float fogPath = abs(fogK) > 1e-3 ? (1.0 - exp(-fogK)) / fogK : 1.0 - 0.5 * fogK;
-  float fogFactor = 1.0 - exp(-fogDensity * exp(-max(cameraPosition.y, 0.0) / ${HAZE_H.toFixed(1)}) * fogL * fogPath);
+ShaderChunk.fog_fragment = `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp(- fogDensity * fogDensity * vFogDepth * vFogDepth);
+  #else
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+  #endif
   gl_FragColor.rgb = mix(gl_FragColor.rgb, sunsetHaze(normalize(vFogDir)), fogFactor);
 #endif`;
 
