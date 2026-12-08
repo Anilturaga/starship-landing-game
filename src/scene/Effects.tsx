@@ -26,8 +26,10 @@ attribute float size; attribute float alpha; attribute vec3 color; attribute flo
 uniform float scale;
 varying float vA; varying vec3 vC; varying float vS;
 void main(){
-  vA = alpha; vC = color; vS = seed;
   vec4 mv = modelViewMatrix * vec4(position, 1.);
+  // fade out as the camera comes within a couple of its sizes: a puff right at the lens would fill the view, then
+  // pop out of it as it passes the camera (seen from the onboard cameras as engines light)
+  vA = alpha * smoothstep(size * 0.6, size * 2.5, -mv.z); vC = color; vS = seed;
   gl_PointSize = clamp(size * scale / -mv.z, 1.5, 512.);
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>

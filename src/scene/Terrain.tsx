@@ -2,7 +2,7 @@ import { useTexture } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { useMemo } from 'react';
 import {
-  BufferAttribute, ClampToEdgeWrapping, MirroredRepeatWrapping, DataTexture, FloatType, RedFormat, Color, MeshStandardMaterial, Path, PlaneGeometry, Shape, ShapeGeometry, SRGBColorSpace,
+  BufferAttribute, BufferGeometry, ClampToEdgeWrapping, MirroredRepeatWrapping, DataTexture, FloatType, RedFormat, Color, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
   Vector2, type Texture,
 } from 'three';
 import farUrl from '../assets/terrain-far.jpg';
@@ -41,23 +41,33 @@ const DETAIL = 7; // m per detail-texture repeat
 /** NAIP's pale flats read lilac under the dusk sky; a touch of warmth corrects it. */
 const WARM = new Color(1.14, 0.9, 0.64);
 
-/** Square ring in ground coordinates (x east, y north) with UVs spanning `uvSize` metres around the site. */
+/**
+ * Square ring in ground coordinates (x east, y north) with UVs spanning `uvSize` metres around the site, as a grid of
+ * tiles a kilometre or less across: a few triangles tens of kilometres long lose precision when clipped, and whole
+ * ones dropped out of some frames, seen from a camera right up against the hull.
+ */
 function ring(outer: number, inner: number, uvSize: number) {
-  const sq = (h: number, P: typeof Shape | typeof Path) => {
-    const p = new P();
-    p.moveTo(CX - h, -CZ - h); p.lineTo(CX + h, -CZ - h); p.lineTo(CX + h, -CZ + h); p.lineTo(CX - h, -CZ + h); p.closePath();
-    return p;
-  };
-  const shape = sq(outer / 2, Shape) as Shape;
-  shape.holes.push(sq(inner / 2, Path) as Path);
-  const g = new ShapeGeometry(shape);
-  const pos = g.attributes.position, uv = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    uv[i * 2] = (pos.getX(i) - CX) / uvSize + 0.5;
-    uv[i * 2 + 1] = (pos.getY(i) + CZ) / uvSize + 0.5;
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const g = gcd(Math.round(outer / 2), Math.round(inner / 2));
+  const cell = g / Math.ceil(g / 1000), n = Math.round(outer / cell), h = outer / 2, hole = inner / 2;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+    const x = -h + i * cell, y = -h + j * cell;
+    pos.push(CX + x, -CZ + y, 0);
+    uv.push(x / uvSize + 0.5, y / uvSize + 0.5);
   }
-  g.setAttribute('uv', new BufferAttribute(uv, 2));
-  return g;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = -h + (i + 0.5) * cell, y = -h + (j + 0.5) * cell;
+    if (Math.abs(x) < hole && Math.abs(y) < hole) continue;
+    const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
+    idx.push(a, b, d, a, d, c);
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** The centre: a grid displaced by the lidar heights. */
@@ -126,7 +136,7 @@ function Apron({ far }: { far: Texture }) {
   }, [far]);
   return (
     <mesh position={[0, -3, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      <planeGeometry args={[SIZE, SIZE]} />
+      <planeGeometry args={[SIZE, SIZE, 64, 64]} />
       <meshStandardMaterial color={WARM} map={map} roughness={1} metalness={0} envMapIntensity={0.2} />
     </mesh>
   );
