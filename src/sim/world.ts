@@ -102,7 +102,8 @@ export class SiteWorld {
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1;
       const hull = side > 0 ? Math.max(zTop, zBot) : Math.min(zTop, zBot);
-      const want = cmd === 'closing' ? hull + side * ARMS.clear : cmd === 'holding' ? a.face[i] : side * ARMS.open;
+      // never wider than the open stop: a hull still off to one side holds that arm where it waits
+      const want = cmd === 'closing' ? side * Math.min(ARMS.open, side * (hull + side * ARMS.clear)) : cmd === 'holding' ? a.face[i] : side * ARMS.open;
       a.face[i] += Math.max(-step, Math.min(step, want - a.face[i]));
       a.closed[i] = cmd === 'closing' && Math.abs(want - a.face[i]) < 0.1;
     }
