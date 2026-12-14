@@ -34,6 +34,8 @@ npm run build:html
 
 The output is `dist-html/index.html`.
 
+Every push to `main` builds this file and publishes it to GitHub Pages (`.github/workflows/pages.yml`).
+
 The ground comes from USGS data, all public domain: NAIP aerial imagery and 3DEP lidar elevation. To rebuild it:
 
 ```bash
